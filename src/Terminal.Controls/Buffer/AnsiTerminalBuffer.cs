@@ -4315,14 +4315,14 @@ internal sealed partial class AnsiTerminalBuffer
     private void StartPendingCluster(Rune rune)
     {
         ClearPendingCluster();
-        _pendingClusterText.Append(rune.ToString());
+        AppendRuneToPendingCluster(rune);
         _pendingClusterJoinNext = false;
         _pendingClusterRegionalIndicatorCount = IsRegionalIndicator(rune) ? 1 : 0;
     }
 
     private void AppendPendingClusterRune(Rune rune)
     {
-        _pendingClusterText.Append(rune.ToString());
+        AppendRuneToPendingCluster(rune);
         _pendingClusterJoinNext = IsZeroWidthJoiner(rune);
         _pendingClusterRegionalIndicatorCount = IsRegionalIndicator(rune)
             ? _pendingClusterRegionalIndicatorCount + 1
@@ -4342,12 +4342,39 @@ internal sealed partial class AnsiTerminalBuffer
             return;
         }
 
-        string clusterText = _pendingClusterText.ToString();
+        // Almost every cluster is one UTF-16 unit. ASCII runs take the fast path with shared strings,
+        // but everything else (Japanese, box drawing, the bullets and spinners agents draw) came
+        // through here building two fresh strings per character — the largest share of a busy
+        // terminal's garbage, and GC pauses stop the UI thread.
+        string clusterText = _pendingClusterText.Length == 1
+            ? SingleCharText(_pendingClusterText[0])
+            : _pendingClusterText.ToString();
         int clusterWidth = TerminalWidthCalculator.EstimateGraphemeWidth(
             clusterText.AsSpan(),
             _ambiguousWidthIsWide);
         PutText(clusterText, clusterWidth);
         ClearPendingCluster();
+    }
+
+    /// <summary>One shared string per BMP character (cells hold text as strings; they are immutable,
+    /// so sharing is safe). Filled lazily; a race only builds the same string twice.</summary>
+    private static readonly string?[] SingleCharTexts = new string?[char.MaxValue + 1];
+
+    internal static string SingleCharText(char c) => c is >= PrintableAsciiMin and <= PrintableAsciiMax
+        ? PrintableAsciiStrings[c - PrintableAsciiMin]
+        : SingleCharTexts[c] ??= c.ToString();
+
+    private void AppendRuneToPendingCluster(Rune rune)
+    {
+        if (rune.IsBmp)
+        {
+            _pendingClusterText.Append((char)rune.Value);
+            return;
+        }
+
+        Span<char> units = stackalloc char[2];
+        int length = rune.EncodeToUtf16(units);
+        _pendingClusterText.Append(units[..length]);
     }
 
     private void ClearPendingCluster()

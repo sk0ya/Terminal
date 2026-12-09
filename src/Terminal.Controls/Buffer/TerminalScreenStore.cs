@@ -153,11 +153,22 @@ internal sealed class TerminalScreenStore
         bool appendToScrollback)
     {
         int count = Math.Clamp(lines, 1, bottom - top + 1);
+        // The rows leaving the region either move into the scrollback as they are (they leave the
+        // screen, so nothing else holds them: no copy needed) or are dropped, and then come back
+        // blanked as the new bottom rows. Scrolling used to allocate a copy and a blank row per line.
         if (appendToScrollback)
         {
             for (int row = 0; row < count; row++)
             {
-                AppendScrollback(CloneLine(Screen[top + row]));
+                AppendScrollback(Screen[top + row]);
+            }
+        }
+        else
+        {
+            _leavingRows.Clear();
+            for (int row = 0; row < count; row++)
+            {
+                _leavingRows.Add(Screen[top + row]);
             }
         }
 
@@ -166,11 +177,14 @@ internal sealed class TerminalScreenStore
             Screen[row] = Screen[row + count];
         }
 
-        for (int row = bottom - count + 1; row <= bottom; row++)
+        for (int row = bottom - count + 1, index = 0; row <= bottom; row++, index++)
         {
-            Screen[row] = new TerminalLine(columns, blankStyle);
+            Screen[row] = appendToScrollback
+                ? new TerminalLine(columns, blankStyle)
+                : Reuse(_leavingRows[index], columns, blankStyle);
         }
 
+        _leavingRows.Clear();
         return new TerminalScreenMutation(appendToScrollback);
     }
 
@@ -511,6 +525,19 @@ internal sealed class TerminalScreenStore
         }
 
         return screen;
+    }
+
+    private readonly List<TerminalLine> _leavingRows = [];
+
+    private static TerminalLine Reuse(TerminalLine? line, int columns, TerminalStyle blankStyle)
+    {
+        if (line is null || line.Cells.Length != columns)
+        {
+            return new TerminalLine(columns, blankStyle);
+        }
+
+        line.Reset(blankStyle);
+        return line;
     }
 
     private static TerminalLine CloneLine(TerminalLine line)

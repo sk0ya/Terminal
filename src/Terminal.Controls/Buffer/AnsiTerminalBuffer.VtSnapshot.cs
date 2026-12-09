@@ -41,6 +41,9 @@ internal sealed partial class AnsiTerminalBuffer
 
     /// <summary>The primary screen's lines, scrollback first — also while the alternate screen is up,
     /// when the primary screen is the one put aside. Absolute line numbers count over these.</summary>
+    /// <summary>The active screen's rows (alternate when it is up); test seam.</summary>
+    internal IReadOnlyList<TerminalLine> ScreenLinesForTests => _screen;
+
     internal IReadOnlyList<TerminalLine> PrimaryLines =>
         _scrollback.Concat(_screenStore.PrimaryScreenBackup ?? _screen).ToList();
 

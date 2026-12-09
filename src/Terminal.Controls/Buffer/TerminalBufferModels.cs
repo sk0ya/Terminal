@@ -23,6 +23,17 @@ internal sealed class TerminalLine
 
     public TerminalCell[] Cells { get; }
     public List<TerminalImage> Images { get; } = [];
+
+    /// <summary>Blanks this line for reuse as a new row (a row scrolled off a screen that keeps no
+    /// scrollback), instead of allocating a fresh cell array for every scrolled row.</summary>
+    public void Reset(TerminalStyle blankStyle)
+    {
+        Array.Fill(Cells, TerminalCell.CreateBlank(blankStyle));
+        Images.Clear();
+        IsWrapped = false;
+        LineSize = TerminalLineSize.SingleWidth;
+        WrittenAtUtcTicks = 0;
+    }
     public bool IsWrapped { get; set; }
     public TerminalLineSize LineSize { get; set; }
 
