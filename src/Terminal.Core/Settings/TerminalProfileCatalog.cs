@@ -12,7 +12,12 @@ public static class TerminalProfileCatalog
     private static WslDiscoverySnapshot _wslSnapshot = new(ResolveWslExecutable(), [], null, DateTimeOffset.MinValue);
     private static Task? _wslRefreshTask;
     private static readonly TimeSpan WslCacheTtl = TimeSpan.FromMinutes(5);
+    private static int _version;
     public static event EventHandler? ProfilesChanged;
+
+    /// <summary>Bumped on every <see cref="ProfilesChanged"/>. A view that was out of the tree when the
+    /// event fired compares it on load instead of rescanning PATH for every shell each time it is re-parented.</summary>
+    public static int Version => Volatile.Read(ref _version);
     public static IReadOnlyList<TerminalProfileDefinition> CreateProfiles()
     {
         var profiles = new List<TerminalProfileDefinition>
@@ -125,6 +130,7 @@ public static class TerminalProfileCatalog
 
     internal static void NotifyProfilesChanged()
     {
+        Interlocked.Increment(ref _version);
         Delegate[] handlers = ProfilesChanged?.GetInvocationList() ?? [];
         foreach (EventHandler handler in handlers)
         {

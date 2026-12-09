@@ -338,12 +338,24 @@ public partial class TerminalTabView
     /// <summary>The selection text over a display range, as a plain-text copy would produce it; test seam.</summary>
     internal string CopyTextForTests(int startDisplayLine, int endDisplayLine)
     {
-        TerminalOutput.SelectLinesForTests(startDisplayLine, endDisplayLine);
+        CurrentSurface.SelectLinesForTests(startDisplayLine, endDisplayLine);
         return TerminalOutput.GetSelectedText();
     }
 
     /// <summary>Renders the buffer into the surface now, folds applied; test seam.</summary>
-    internal void RenderForTests() => PerformDocumentRender();
+    internal void RenderForTests()
+    {
+        // The view under test is not on screen; render it anyway, as an on-screen view would.
+        _renderHiddenForTests = true;
+        try
+        {
+            PerformDocumentRender();
+        }
+        finally
+        {
+            _renderHiddenForTests = false;
+        }
+    }
 
     /// <summary>Rebuilds the fold map as a render would; test seam.</summary>
     internal void RefreshFoldsForTests() =>

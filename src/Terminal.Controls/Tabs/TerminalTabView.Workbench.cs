@@ -27,6 +27,8 @@ public partial class TerminalTabView
     // (the buffer's own limit is readonly, so it applies from the next session).
     private int _scrollbackLimit = TerminalAppSettings.DefaultScrollbackLimit;
     private bool _suppressProfileSelectionChanged;
+    private bool _profilesLoaded;
+    private int _profilesVersion = TerminalProfileCatalog.Version;
     private bool _suppressCommandTextChanged;
     private bool _suppressWorkingDirectoryTextChanged;
     private TerminalColorTheme _colorTheme = TerminalColorTheme.Default;
@@ -498,11 +500,14 @@ public partial class TerminalTabView
     }
 
     private void TerminalProfilesChanged(object? sender, EventArgs e)
-        => _ = Dispatcher.BeginInvoke(() =>
-        {
-            _launchState.ReplaceProfiles(TerminalProfileCatalog.CreateProfiles());
-            BuildProfileCatalog();
-        });
+        => _ = Dispatcher.BeginInvoke(RefreshProfiles);
+
+    private void RefreshProfiles()
+    {
+        _profilesVersion = TerminalProfileCatalog.Version;
+        _launchState.ReplaceProfiles(TerminalProfileCatalog.CreateProfiles());
+        BuildProfileCatalog();
+    }
 
     private void TerminalTabViewUnloaded(object sender, RoutedEventArgs e)
     {
@@ -513,8 +518,14 @@ public partial class TerminalTabView
     {
         TerminalProfileCatalog.ProfilesChanged -= TerminalProfilesChanged;
         TerminalProfileCatalog.ProfilesChanged += TerminalProfilesChanged;
-        _launchState.ReplaceProfiles(TerminalProfileCatalog.CreateProfiles());
-        BuildProfileCatalog();
+        // Hosts re-parent views (tab switches, splits, detached windows). Rescanning PATH for every
+        // shell on each of those loads put file-system probes on the UI thread once per open tab;
+        // only refresh the first time and when the catalog changed while this view was unloaded.
+        if (!_profilesLoaded || _profilesVersion != TerminalProfileCatalog.Version)
+        {
+            _profilesLoaded = true;
+            RefreshProfiles();
+        }
     }
 
     private TerminalWorkbenchShortcutAction ResolveConfiguredWorkbenchShortcut(Key key, ModifierKeys modifiers)
@@ -740,8 +751,8 @@ public partial class TerminalTabView
 
     private IReadOnlyList<TerminalMatch> FindSurfaceMatches()
         => _findState.Pattern is { } pattern
-            ? TerminalOutput.FindMatches(pattern)
-            : TerminalOutput.FindMatches(_findState.Query, _findState.Comparison);
+            ? CurrentSurface.FindMatches(pattern)
+            : CurrentSurface.FindMatches(_findState.Query, _findState.Comparison);
 
     private bool UpdateFindCriteria() =>
         _findState.UpdateCriteria(
@@ -820,7 +831,7 @@ public partial class TerminalTabView
             return;
         }
 
-        TerminalOutput.SelectMatch(match.LineIndex, match.Column, match.Length);
+        CurrentSurface.SelectMatch(match.LineIndex, match.Column, match.Length);
         _findState.MarkCurrentMatchApplied();
         FindCountText.Text = _findState.PositionText;
     }
@@ -846,7 +857,7 @@ public partial class TerminalTabView
         StringComparison comparison = caseSensitive
             ? StringComparison.Ordinal
             : StringComparison.OrdinalIgnoreCase;
-        return TerminalOutput.TrySelectNextMatch(query, comparison, forward, out wrapped);
+        return CurrentSurface.TrySelectNextMatch(query, comparison, forward, out wrapped);
     }
 
     /// <summary>
@@ -865,7 +876,7 @@ public partial class TerminalTabView
         StringComparison comparison = caseSensitive
             ? StringComparison.Ordinal
             : StringComparison.OrdinalIgnoreCase;
-        return TerminalOutput.FindMatches(query, comparison);
+        return CurrentSurface.FindMatches(query, comparison);
     }
 
     /// <summary>
@@ -886,7 +897,7 @@ public partial class TerminalTabView
             return Array.Empty<TerminalMatch>();
         }
 
-        return TerminalOutput.FindMatches(pattern);
+        return CurrentSurface.FindMatches(pattern);
     }
 
     /// <summary>
@@ -894,7 +905,7 @@ public partial class TerminalTabView
     /// </summary>
     /// <returns>選択できれば <c>true</c>。</returns>
     public bool SelectMatch(TerminalMatch match)
-        => TerminalOutput.SelectMatch(match.LineIndex, match.Column, match.Length);
+        => CurrentSurface.SelectMatch(match.LineIndex, match.Column, match.Length);
 
     // ターミナル出力が流れて行が変化するたび（RenderTerminal から）呼ばれ、検索バーが開いていれば
     // 一致一覧とカウント表示を追従させる。現在ハイライトは動かさない（自動追従スクロールと競合させ

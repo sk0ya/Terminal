@@ -28,6 +28,9 @@ public partial class TerminalTabView : UserControl
     private static readonly TimeSpan CursorBlinkInterval = TimeSpan.FromMilliseconds(530);
     private static readonly TimeSpan MinDocumentRenderInterval = TimeSpan.FromMilliseconds(16);
     private const int MaxOutputBatchCharacters = 64 * 1024;
+    private bool _renderDeferredWhileHidden;
+    private bool _surfaceSyncedWhileHidden;
+    private bool _renderHiddenForTests;
     private static readonly TimeSpan SynchronizedUpdateRenderTimeout = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan ExitOutputDrainInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan CloseShutdownTimeout = TimeSpan.FromSeconds(2);
@@ -320,6 +323,7 @@ public partial class TerminalTabView : UserControl
         _terminalBuffer.PixelMetricsProvider = MeasurePixelMetrics;
         TerminalOutput.LineTextExpander = ExpandFoldSummaryLine;
         Loaded += OnLoaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         // Tunnels before the terminal surface and the input proxy see the key, so the tab's own
         // shortcuts (save transcript, restart, font size, copy command output) win over the shell.
         PreviewKeyDown += Window_PreviewKeyDown;
@@ -1637,6 +1641,11 @@ public partial class TerminalTabView : UserControl
 
     private void RequestDocumentRender(bool immediate = false)
     {
+        if (Dispatcher.CheckAccess() && DeferRenderWhileHidden())
+        {
+            return;
+        }
+
         TerminalRenderDecision decision = _renderCoordinator.RequestRender(
             immediate,
             Dispatcher.CheckAccess(),
@@ -1665,6 +1674,69 @@ public partial class TerminalTabView : UserControl
         }
     }
 
+    /// <summary>
+    /// A view that is not on screen (a background tab parked by the host, a collapsed pane) keeps
+    /// parsing its output — the buffer, title, shell marks and agent hooks stay current — but does
+    /// not build render snapshots or invalidate the surface. Hosts with many busy terminals (several
+    /// agent sessions redrawing a status line) otherwise pay a full render per terminal per frame on
+    /// the UI thread. The title is the one render-side output hosts watch while hidden, so it is
+    /// still raised here. The deferred frame is drawn once when the view becomes visible.
+    /// </summary>
+    private bool DeferRenderWhileHidden()
+    {
+        if (IsVisible || _renderHiddenForTests)
+        {
+            return false;
+        }
+
+        _renderDeferredWhileHidden = true;
+        _surfaceSyncedWhileHidden = false;
+        _renderThrottleTimer.Stop();
+        UpdateWindowTitle();
+        return true;
+    }
+
+    /// <summary>
+    /// The surface, brought up to date first when rendering was deferred while hidden. Anything that
+    /// reads the surface's lines (find, the host's match list, hints) goes through this, so a hidden
+    /// tab answers from its current output, not from the last frame drawn before it was hidden.
+    /// The deferred on-screen render still happens when the view becomes visible.
+    /// </summary>
+    private TerminalSurfaceControl CurrentSurface
+    {
+        get
+        {
+            if (_renderDeferredWhileHidden && !_surfaceSyncedWhileHidden)
+            {
+                _surfaceSyncedWhileHidden = true;
+                TerminalOutput.UpdateSnapshot(ApplyFolds(_terminalBuffer.CreateRenderSnapshot(showCursor: false)));
+            }
+
+            return TerminalOutput;
+        }
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is not true || !_renderDeferredWhileHidden)
+        {
+            return;
+        }
+
+        // After layout: the view was collapsed, so its viewport metrics settle only in the coming
+        // layout pass, and the auto-follow scroll needs them.
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (!_renderDeferredWhileHidden || !IsVisible)
+            {
+                return;
+            }
+
+            _renderDeferredWhileHidden = false;
+            RequestDocumentRender(immediate: true);
+        }, DispatcherPriority.Loaded);
+    }
+
     private void PerformDocumentRender()
     {
         _renderCoordinator.BeginDispatchedRender();
@@ -1682,6 +1754,11 @@ public partial class TerminalTabView : UserControl
 
     private void RenderTerminal()
     {
+        if (DeferRenderWhileHidden())
+        {
+            return;
+        }
+
         if (_renderCoordinator.IsRendering)
         {
             RequestDocumentRender();
@@ -1795,7 +1872,7 @@ public partial class TerminalTabView : UserControl
             _terminalBuffer.CursorRow,
             _terminalBuffer.ScrollbackLineCount - _foldMap.HiddenLineCount,
             _terminalBuffer.IsAlternateScreenActive,
-            TerminalOutput.LineCount);
+            CurrentSurface.LineCount);
         double left = viewport.ContentLeft + (_terminalBuffer.CursorColumn * charWidth);
         double top = viewport.ContentTop + (absoluteCursorLine * charHeight);
 
@@ -2754,6 +2831,10 @@ public partial class TerminalTabView : UserControl
 
     /// <summary>Feeds raw PTY output into the terminal buffer; test seam for marker-driven events.</summary>
     internal void FeedOutputForTests(string data) => _terminalBuffer.Process(data);
+
+    /// <summary>Runs output through the same path as the session's output pump (parse, then ask for a
+    /// render); test seam for the hidden-view render deferral.</summary>
+    internal void ProcessOutputForTests(string data) => ProcessOutputChunk(data, prioritizeRender: false);
 
     /// <summary>Runs the title update the render pass would run; test seam (rendering is deferred).</summary>
     internal void RefreshTitleForTests() => UpdateWindowTitle();

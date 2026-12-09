@@ -21,7 +21,7 @@ public partial class TerminalTabView
     /// </summary>
     public bool EnterHintMode()
     {
-        IReadOnlyList<TerminalHint> hints = TerminalHintFinder.Find(TerminalOutput.GetVisibleLineTexts());
+        IReadOnlyList<TerminalHint> hints = TerminalHintFinder.Find(CurrentSurface.GetVisibleLineTexts());
         if (hints.Count == 0)
         {
             SetStatus("Nothing to select on screen.");

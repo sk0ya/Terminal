@@ -126,6 +126,8 @@ public sealed class TerminalFoldTests
             Assert.False(view.UnfoldFoldsMatchingFindForTests("not-there"));
             Assert.Equal(1, view.FoldCount);
             Assert.True(view.UnfoldFoldsMatchingFindForTests("NEEDLE"));
+            // The view is not on screen, so the unfold's render is deferred until it is shown.
+            view.RenderForTests();
             Assert.Equal(0, view.FoldMapForTests.HiddenLineCount);
             Assert.Equal(unfoldedLines, view.TerminalOutput.LineCount);
             Assert.Equal(0, view.FoldCount);
