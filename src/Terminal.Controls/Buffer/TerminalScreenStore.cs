@@ -458,6 +458,17 @@ internal sealed class TerminalScreenStore
         }
     }
 
+    /// <summary>
+    /// 全角の文字が右端の 1 桁に収まらず次の行へ送られるとき、その桁を空白の詰め物にする（conhost・Windows
+    /// Terminal と同じ）。そのままにすると、前に描かれていた文字（PSReadLine の予測の灰色の文字など）が残る。
+    /// </summary>
+    public void PadRowEnd(int row, int column, TerminalStyle style)
+    {
+        TerminalLine line = Screen[row];
+        BreakWideCellsStraddling(line, column, column + 1, style);
+        line.Cells[column] = TerminalCell.CreateBlank(style);
+    }
+
     public void PlaceCell(
         int row,
         int column,
@@ -575,7 +586,7 @@ internal sealed class TerminalScreenStore
         var clone = new TerminalLine(line.Cells.Length, TerminalStyle.Default);
         Array.Copy(line.Cells, clone.Cells, line.Cells.Length);
         clone.Images.AddRange(line.Images);
-        clone.IsWrapped = line.IsWrapped;
+        clone.CopyWrapFrom(line);
         clone.LineSize = line.LineSize;
         clone.WrittenAtUtcTicks = line.WrittenAtUtcTicks;
         return clone;

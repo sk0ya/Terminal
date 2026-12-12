@@ -101,7 +101,7 @@ internal static class TerminalReflowCalculator
             {
                 TerminalLine line = source[sourceRow];
                 bool continues = ContinuesOnNextRow(line);
-                int length = continues ? line.Cells.Length : FindLastOccupiedColumn(line) + 1;
+                int length = ContinuedLength(line, continues);
                 // Anchor each image at its offset from the start of the logical line, so it can be
                 // remapped onto whichever target row that cell ends up on.
                 TerminalReflowImages.Collect(line, cells.Count, images);
@@ -150,7 +150,18 @@ internal static class TerminalReflowCalculator
                         }
                     }
 
-                    line.IsWrapped = offset < cells.Count;
+                    if (offset < cells.Count)
+                    {
+                        // 全角の文字が右端に入らずに切った行は、右端の桁が詰め物。
+                        if (column < targetColumns)
+                        {
+                            line.MarkWrappedWithPadding();
+                        }
+                        else
+                        {
+                            line.MarkWrappedByReflow();
+                        }
+                    }
                     TerminalReflowImages.Place(line, images, lineStartOffset, offset, targetColumns);
                     if (!line.IsWrapped)
                     {
@@ -309,9 +320,14 @@ internal static class TerminalReflowCalculator
     /// 「入力 + 空白 + 次の行の出力やプロンプト」が 1 行につながってしまう。本当の文章が行末の空白でちょうど
     /// 折り返していた場合は、そこで改行される（つながりを 1 か所失うだけで、文字は消えない）。
     /// </summary>
+    /// <summary>折り返し直しで運ぶ桁数。続く行は右端まで（詰め物の桁は除く）、続かない行は最後の文字まで。</summary>
+    internal static int ContinuedLength(TerminalLine line, bool continues) => continues
+        ? line.Cells.Length - (line.IsPaddedAtEnd && line.Cells.Length > 0 ? 1 : 0)
+        : FindLastOccupiedColumn(line) + 1;
+
     internal static bool ContinuesOnNextRow(TerminalLine line)
     {
-        if (!line.IsWrapped || line.Cells.Length == 0)
+        if (!line.IsWrapped || line.Cells.Length == 0 || line.IsWrapCertain)
         {
             return line.IsWrapped;
         }
@@ -322,7 +338,7 @@ internal static class TerminalReflowCalculator
         return !blank;
     }
 
-    private static int FindLastOccupiedColumn(TerminalLine line)
+    internal static int FindLastOccupiedColumn(TerminalLine line)
     {
         for (int column = line.Cells.Length - 1; column >= 0; column--)
         {

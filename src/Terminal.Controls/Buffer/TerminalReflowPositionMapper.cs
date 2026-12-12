@@ -26,7 +26,7 @@ internal static class TerminalReflowPositionMapper
         for (int row = logicalStart; row <= logicalEnd; row++)
         {
             TerminalLine line = source[row];
-            int length = TerminalReflowCalculator.ContinuesOnNextRow(line) ? line.Cells.Length : FindLastOccupiedColumn(line) + 1;
+            int length = TerminalReflowCalculator.ContinuedLength(line, TerminalReflowCalculator.ContinuesOnNextRow(line));
             if (row < clampedPositionRow)
             {
                 positionOffset += length;

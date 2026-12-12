@@ -419,72 +419,82 @@ internal sealed partial class AnsiTerminalBuffer
 
     private void ReflowPrimaryScreen(int newColumns, int newRows)
     {
-        bool hadScrollback = _scrollback.Count > 0;
+        // スクロールバックと画面は別々に折り返し直す。ConPTY の中の conhost が持っているのは画面の行だけで、
+        // 幅を変えるとその行だけを折り返し直して上へ寄せる（画面から押し出した行は捨て、広げても戻さない）。
+        // シェル（PSReadLine）はその画面を前提に位置を指定して描き直すので、こちらの画面も同じ行に同じ中身が
+        // 無いといけない。以前は両方をつないで折り返し直し、末尾から画面の行数ぶんを切り出していたので、
+        // 広げるとスクロールバックの行が画面へ戻って ConPTY の画面と縦にずれ、その後の描き直しが残骸になっていた。
         bool cursorWrapPending = _wrapPending;
         bool savedCursorWrapPending = _savedWrapPending;
-        var source = new List<TerminalLine>(_scrollback.Count + _screen.Count);
-        source.AddRange(_scrollback);
-        int screenLineCount = hadScrollback ? _screen.Count : Math.Max(_cursorRow + 1, FindLastVisibleScreenRow(showCursor: false) + 1);
-        source.AddRange(_screen.Take(screenLineCount));
+        var oldScrollback = new List<TerminalLine>(_scrollback);
 
-        int cursorSourceRow = _scrollback.Count + _cursorRow;
-        int savedCursorSourceRow = _scrollback.Count + _savedCursorRow;
-        List<TerminalLine> reflowed = TerminalReflowCalculator.ReflowLinesWithWrapState(
-            source,
+        List<TerminalLine> historyReflowed = TerminalReflowCalculator.ReflowLinesWithWrapState(
+            oldScrollback,
             newColumns,
-            cursorSourceRow,
+            -1,
+            0,
+            out _,
+            out _,
+            -1,
+            0,
+            out _,
+            out _,
+            out _,
+            out _,
+            _reflowOrigins,
+            keepWidthOfUnchangedLines: true);
+
+        int screenLineCount = Math.Max(_cursorRow + 1, FindLastVisibleScreenRow(showCursor: false) + 1);
+        var screenSource = new List<TerminalLine>(screenLineCount);
+        screenSource.AddRange(_screen.Take(screenLineCount));
+        List<TerminalLine> screenReflowed = TerminalReflowCalculator.ReflowLinesWithWrapState(
+            screenSource,
+            newColumns,
+            _cursorRow,
             _cursorColumn + (cursorWrapPending ? 1 : 0),
             out int cursorRow,
             out int cursorColumn,
-            savedCursorSourceRow,
+            _savedCursorRow,
             _savedCursorColumn + (savedCursorWrapPending ? 1 : 0),
             out int savedCursorRow,
             out int savedCursorColumn,
             out bool mappedCursorWrapPending,
-            out bool mappedSavedCursorWrapPending,
-            _reflowOrigins,
-            keepWidthOfUnchangedLines: true);
+            out bool mappedSavedCursorWrapPending);
 
-        int screenStart = Math.Max(0, reflowed.Count - newRows);
-        // The new screen is cut from the end of the document, but trailing blank rows are not
-        // content. With scrollback present the screen's blank tail is part of the document (so a
-        // column-only resize, which keeps the row count, leaves the screen untouched), so shrinking
-        // the row count lets that blank tail fill the whole new screen and evicts the real content
-        // — including the cursor line — into the history. ConPTY then repaints the prompt into the
-        // now-blank screen, leaving the same line in both the history and the screen; the viewport
-        // still shows the stale history copy, so typing looks like it does nothing. Pull the cut
-        // back to a row that keeps the content on screen.
-        int contentEnd = Math.Max(cursorRow + 1, FindLastContentRow(reflowed) + 1);
-        screenStart = Math.Min(screenStart, Math.Max(cursorRow, contentEnd - newRows));
-        int historyStart = Math.Max(0, screenStart - _screenStore.ScrollbackLimit);
-        var history = new List<TerminalLine>(screenStart - historyStart);
-        for (int row = historyStart; row < screenStart; row++)
+        // 中身が新しい行数に入りきらないときは、上の行を履歴へ押し出す（conhost も画面の上から捨てる）。
+        // カーソルの行は画面に残す。中身の下の空いた行は数えない。
+        int contentEnd = Math.Max(cursorRow + 1, FindLastContentRow(screenReflowed) + 1);
+        int shift = Math.Min(Math.Max(0, contentEnd - newRows), cursorRow);
+
+        for (int row = 0; row < shift; row++)
         {
-            history.Add(reflowed[row]);
+            historyReflowed.Add(screenReflowed[row]);
+            _reflowOrigins.Add(-1);
         }
 
-        List<TerminalLine> screen = CreateScreen(newRows, newColumns, TerminalStyle.Default);
-        // Pulling the cut back leaves more rows than fit; what overflows is the blank tail below
-        // the content, so drop it.
-        int copiedRows = Math.Min(newRows, reflowed.Count - screenStart);
+        int historyStart = Math.Max(0, historyReflowed.Count - _screenStore.ScrollbackLimit);
+        List<TerminalLine> history = historyStart == 0
+            ? historyReflowed
+            : historyReflowed.GetRange(historyStart, historyReflowed.Count - historyStart);
+
         // 上へ寄せる。ConPTY の中の conhost も自分の画面を折り返し直して上へ寄せ、シェル（PSReadLine）はその
         // 位置を前提に描き直す。こちらだけ下へ寄せると行がずれ、広げた後の入力やプロンプトが行の途中に出る。
-        const int targetStart = 0;
+        List<TerminalLine> screen = CreateScreen(newRows, newColumns, TerminalStyle.Default);
+        int copiedRows = Math.Min(newRows, screenReflowed.Count - shift);
         for (int row = 0; row < copiedRows; row++)
         {
-            // 中身の変わらない行は元の幅の配列のまま運ばれてくる。画面の行は桁で書き込まれるので今の幅に揃える。
-            screen[targetStart + row] = WithColumns(reflowed[screenStart + row], newColumns);
+            screen[row] = WithColumns(screenReflowed[shift + row], newColumns);
         }
 
         _screenStore.ApplyReflow(screen, history);
 
-        _cursorRow = Math.Clamp(targetStart + cursorRow - screenStart, 0, newRows - 1);
+        _cursorRow = Math.Clamp(cursorRow - shift, 0, newRows - 1);
         _cursorColumn = Math.Clamp(cursorColumn, 0, newColumns - 1);
         _wrapPending = cursorWrapPending && _autoWrapEnabled && mappedCursorWrapPending;
-        _savedCursorRow = Math.Clamp(targetStart + savedCursorRow - screenStart, 0, newRows - 1);
+        _savedCursorRow = Math.Clamp(savedCursorRow - shift, 0, newRows - 1);
         _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, newColumns - 1);
         _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
-        RebuildScrollbackRenderCacheAfterReflow(source, historyStart);
+        RebuildScrollbackRenderCacheAfterReflow(oldScrollback, historyStart);
     }
 
     private static TerminalLine WithColumns(TerminalLine line, int columns)
@@ -496,10 +506,10 @@ internal sealed partial class AnsiTerminalBuffer
 
         var sized = new TerminalLine(columns, TerminalStyle.Default)
         {
-            IsWrapped = line.IsWrapped,
             LineSize = line.LineSize,
             WrittenAtUtcTicks = line.WrittenAtUtcTicks,
         };
+        sized.CopyWrapFrom(line);
         Array.Copy(line.Cells, sized.Cells, Math.Min(columns, line.Cells.Length));
         sized.Images.AddRange(line.Images);
         return sized;
@@ -4265,7 +4275,9 @@ internal sealed partial class AnsiTerminalBuffer
         {
             if (_autoWrapEnabled)
             {
-                _screen[_cursorRow].IsWrapped = true;
+                // 右端の 1 桁は詰め物。折り返し直しでは文字として運ばない（conhost の DoubleBytePadded）。
+                _screenStore.PadRowEnd(_cursorRow, _cursorColumn, _currentStyle);
+                _screen[_cursorRow].MarkWrappedWithPadding();
                 _cursorColumn = 0;
                 MoveDownAndScrollIfNeeded();
             }

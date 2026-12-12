@@ -37,7 +37,7 @@ internal static class TerminalWidthReflowCalculator
             do
             {
                 TerminalLine line = source[sourceRow];
-                int length = line.IsWrapped ? line.Cells.Length : FindLastOccupiedColumn(line) + 1;
+                int length = TerminalReflowCalculator.ContinuedLength(line, line.IsWrapped);
                 // Offsets here count graphemes, since continuation cells are dropped and rebuilt.
                 TerminalReflowImages.CollectByGrapheme(line, logicalCells.Count, length, images);
                 for (int column = 0; column < length; column++)
@@ -106,7 +106,17 @@ internal static class TerminalWidthReflowCalculator
                         }
                     }
 
-                    line.IsWrapped = offset < logicalCells.Count;
+                    if (offset < logicalCells.Count)
+                    {
+                        if (column < targetColumns)
+                        {
+                            line.MarkWrappedWithPadding();
+                        }
+                        else
+                        {
+                            line.MarkWrappedByReflow();
+                        }
+                    }
                     if (!line.IsWrapped)
                     {
                         // Images anchored past the last occupied cell stay on the closing row.
@@ -182,7 +192,7 @@ internal static class TerminalWidthReflowCalculator
         for (int row = logicalStart; row <= logicalEnd; row++)
         {
             TerminalLine line = source[row];
-            int length = line.IsWrapped ? line.Cells.Length : FindLastOccupiedColumn(line) + 1;
+            int length = TerminalReflowCalculator.ContinuedLength(line, line.IsWrapped);
             for (int column = 0; column < length; column++)
             {
                 if (line.Cells[column].IsContinuation)

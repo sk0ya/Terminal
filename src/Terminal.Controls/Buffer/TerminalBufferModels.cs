@@ -31,7 +31,57 @@ internal sealed class TerminalLine
         LineSize = TerminalLineSize.SingleWidth;
         WrittenAtUtcTicks = 0;
     }
-    public bool IsWrapped { get; set; }
+    /// <summary>この行の文字が次の行へ続いている（右端で折り返した）。書き換えると
+    /// <see cref="IsWrapCertain"/> は外れる：シェルの出力で付いた印は、行末の空白の扱いで疑う。</summary>
+    public bool IsWrapped
+    {
+        get => _isWrapped;
+        set
+        {
+            _isWrapped = value;
+            IsWrapCertain = false;
+            IsPaddedAtEnd = false;
+        }
+    }
+
+    /// <summary>
+    /// 全角の文字が右端の 1 桁に収まらず次の行へ送られたので、右端の 1 桁は文字ではなく詰め物（conhost の
+    /// DoubleBytePadded）。折り返し直しではこの桁を運ばない。運ぶと広げたときに「ツール 呼び出し」と空白が入る。
+    /// </summary>
+    public bool IsPaddedAtEnd { get; private set; }
+
+    /// <summary>全角の文字を次の行へ送って右端を空けたまま折り返した行として印を付ける（続いているのは確か）。</summary>
+    public void MarkWrappedWithPadding()
+    {
+        _isWrapped = true;
+        IsWrapCertain = true;
+        IsPaddedAtEnd = true;
+    }
+
+    /// <summary>
+    /// 折り返しの印をこちらの折り返し直しで付けた（文字が続いているのが確か）。行末がちょうど空白でも
+    /// 続いている扱いにする（<see cref="TerminalReflowCalculator.ContinuesOnNextRow"/>）。縁を引きずって幅を
+    /// 少しずつ変えると、どこかの幅で単語の間の空白が右端に来る。それを「続いていない」と読むと、次の
+    /// 折り返し直しで入力の行が切れていた。
+    /// </summary>
+    public bool IsWrapCertain { get; private set; }
+
+    /// <summary>折り返しの印を、確かさも含めて <paramref name="source"/> から写す（行を複製するとき）。</summary>
+    public void CopyWrapFrom(TerminalLine source)
+    {
+        _isWrapped = source._isWrapped;
+        IsWrapCertain = source.IsWrapCertain;
+        IsPaddedAtEnd = source.IsPaddedAtEnd;
+    }
+
+    /// <summary>折り返し直しで、文字が次の行へ続く行として印を付ける。</summary>
+    public void MarkWrappedByReflow()
+    {
+        _isWrapped = true;
+        IsWrapCertain = true;
+    }
+
+    private bool _isWrapped;
     public TerminalLineSize LineSize { get; set; }
 
     /// <summary>この行に最初に文字が書かれた時刻（UTC の Ticks）。0 は不明（まだ何も書かれていない・古い再生）。
