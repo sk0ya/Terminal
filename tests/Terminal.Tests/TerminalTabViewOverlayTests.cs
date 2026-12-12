@@ -8,20 +8,16 @@ namespace Terminal.Tests;
 public sealed class TerminalTabViewOverlayTests
 {
     [Fact]
-    public void CalculateOverlayLayoutKeepsBlockCursorAlignedToTerminalCell()
+    public void CalculateCursorBoundsKeepsBlockCursorAlignedToTerminalCell()
     {
-        (Rect proxyBounds, Rect cursorBounds) = TerminalTabView.CalculateOverlayLayout(
+        Rect cursorBounds = TerminalTabView.CalculateCursorBounds(
             cursorLeft: 95,
             cursorTop: 8,
-            proxyWidth: 30,
-            proxyHeight: 20,
             charWidth: 10,
             charHeight: 20,
             viewportBounds: new Rect(0, 0, 100, 40),
             cursorShape: TerminalCursorShape.Block);
 
-        Assert.Equal(70, proxyBounds.Left, precision: 3);
-        Assert.Equal(8, proxyBounds.Top, precision: 3);
         Assert.Equal(90, cursorBounds.Left, precision: 3);
         Assert.Equal(8, cursorBounds.Top, precision: 3);
         Assert.Equal(10, cursorBounds.Width, precision: 3);
@@ -29,32 +25,27 @@ public sealed class TerminalTabViewOverlayTests
     }
 
     [Fact]
-    public void CalculateOverlayLayoutUsesProxyCaretWhenAvailable()
+    public void CalculateCursorBoundsUsesProxyCaretWhenAvailable()
     {
-        (Rect proxyBounds, Rect cursorBounds) = TerminalTabView.CalculateOverlayLayout(
+        Rect cursorBounds = TerminalTabView.CalculateCursorBounds(
             cursorLeft: 60,
             cursorTop: 8,
-            proxyWidth: 30,
-            proxyHeight: 20,
             charWidth: 10,
             charHeight: 20,
             viewportBounds: new Rect(0, 0, 200, 40),
             cursorShape: TerminalCursorShape.Block,
             proxyCaretBounds: new Rect(80, 8, 0, 20));
 
-        Assert.Equal(60, proxyBounds.Left, precision: 3);
         Assert.Equal(80, cursorBounds.Left, precision: 3);
         Assert.Equal(8, cursorBounds.Top, precision: 3);
     }
 
     [Fact]
-    public void CalculateOverlayLayoutHidesCursorScrolledAboveViewport()
+    public void CalculateCursorBoundsHidesCursorScrolledAboveViewport()
     {
-        (_, Rect cursorBounds) = TerminalTabView.CalculateOverlayLayout(
+        Rect cursorBounds = TerminalTabView.CalculateCursorBounds(
             cursorLeft: 10,
             cursorTop: -40,
-            proxyWidth: 30,
-            proxyHeight: 20,
             charWidth: 10,
             charHeight: 20,
             viewportBounds: new Rect(0, 0, 100, 200),
@@ -64,13 +55,11 @@ public sealed class TerminalTabViewOverlayTests
     }
 
     [Fact]
-    public void CalculateOverlayLayoutHidesCursorScrolledBelowViewport()
+    public void CalculateCursorBoundsHidesCursorScrolledBelowViewport()
     {
-        (_, Rect cursorBounds) = TerminalTabView.CalculateOverlayLayout(
+        Rect cursorBounds = TerminalTabView.CalculateCursorBounds(
             cursorLeft: 10,
             cursorTop: 260,
-            proxyWidth: 30,
-            proxyHeight: 20,
             charWidth: 10,
             charHeight: 20,
             viewportBounds: new Rect(0, 0, 100, 200),
@@ -112,13 +101,11 @@ public sealed class TerminalTabViewOverlayTests
     [InlineData((int)TerminalCursorShape.Block, 20)]
     [InlineData((int)TerminalCursorShape.Underline, 20)]
     [InlineData((int)TerminalCursorShape.Bar, 2)]
-    public void CalculateOverlayLayoutWidensCursorOverWideGlyph(int shapeValue, double expectedWidth)
+    public void CalculateCursorBoundsWidensCursorOverWideGlyph(int shapeValue, double expectedWidth)
     {
-        (_, Rect cursorBounds) = TerminalTabView.CalculateOverlayLayout(
+        Rect cursorBounds = TerminalTabView.CalculateCursorBounds(
             cursorLeft: 20,
             cursorTop: 0,
-            proxyWidth: 10,
-            proxyHeight: 20,
             charWidth: 10,
             charHeight: 20,
             viewportBounds: new Rect(0, 0, 100, 40),
@@ -130,13 +117,11 @@ public sealed class TerminalTabViewOverlayTests
     }
 
     [Fact]
-    public void CalculateOverlayLayoutKeepsOneCellWhileComposing()
+    public void CalculateCursorBoundsKeepsOneCellWhileComposing()
     {
-        (_, Rect cursorBounds) = TerminalTabView.CalculateOverlayLayout(
+        Rect cursorBounds = TerminalTabView.CalculateCursorBounds(
             cursorLeft: 20,
             cursorTop: 0,
-            proxyWidth: 30,
-            proxyHeight: 20,
             charWidth: 10,
             charHeight: 20,
             viewportBounds: new Rect(0, 0, 100, 40),

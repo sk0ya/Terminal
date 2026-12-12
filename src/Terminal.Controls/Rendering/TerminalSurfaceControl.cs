@@ -111,10 +111,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     private static readonly TimeSpan BlinkInterval = TimeSpan.FromMilliseconds(500);
     private readonly DispatcherTimer _blinkTimer;
     private bool _blinkTextVisible = true;
-    // While an IME composition is in progress the proxy draws it at the cursor; the rest of the
-    // cursor row is painted shifted right by the composition's width so the two don't overlap.
-    // Display only - the buffer is untouched, so the shell sees nothing until the text is committed.
-    private (int Line, int Column, double Width)? _compositionGap;
+    // While an IME composition is in progress the proxy draws it from the cursor on, wrapping at
+    // the right edge like typed text would; the rest of the cursor row is painted after the
+    // composition's end, and the rows the composition flows over are left blank. Display only - the
+    // buffer is untouched, so the shell sees nothing until the text is committed.
+    private TerminalCompositionFlow? _compositionFlow;
 
     public event EventHandler<TerminalHyperlinkActivatedEventArgs>? HyperlinkActivated;
 
@@ -506,19 +507,23 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         InvalidateVisual();
     }
 
-    internal void SetCompositionGap(int lineIndex, int column, double width)
+    internal void SetCompositionFlow(TerminalCompositionFlow? flow)
     {
-        (int, int, double)? gap = width > 0 ? (lineIndex, column, width) : null;
-        if (gap == _compositionGap)
+        if (flow is { IsEmpty: true })
+        {
+            flow = null;
+        }
+
+        if (flow == _compositionFlow)
         {
             return;
         }
 
-        _compositionGap = gap;
+        _compositionFlow = flow;
         InvalidateVisual();
     }
 
-    internal void ClearCompositionGap() => SetCompositionGap(0, 0, 0);
+    internal void ClearCompositionFlow() => SetCompositionFlow(null);
 
     public void ClearSelection()
     {
@@ -1003,6 +1008,14 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             _lines.Count, _cellSize.Height, padding.Top);
         int firstVisibleLine = lineWindow.FirstVisibleLine;
         int lastVisibleLine = lineWindow.LastVisibleLine;
+        // A composition that wraps past the bottom row moves the whole screen up, as the shell's
+        // own wrap would once the text is committed, so the lines below the view come into it.
+        int compositionShiftRows = _compositionFlow?.ShiftRows ?? 0;
+        if (compositionShiftRows > 0)
+        {
+            lastVisibleLine = Math.Min(_lines.Count - 1, lastVisibleLine + compositionShiftRows);
+            drawingContext.PushTransform(new TranslateTransform(0, -compositionShiftRows * _cellSize.Height));
+        }
 
         // Drop layouts that have scrolled out of view (plus a one-screen margin on each side so
         // small scrolls reuse them) to keep the cache bounded to roughly the viewport.
@@ -1017,6 +1030,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // rows below the anchor would paint over the image's body as the loop reached them.
         for (int lineIndex = firstVisibleLine; lineIndex <= lastVisibleLine; lineIndex++)
         {
+            if (IsCoveredByComposition(lineIndex))
+            {
+                continue;
+            }
+
             TerminalLineLayout line = _lines[lineIndex];
             double top = contentTop + (lineIndex * _cellSize.Height);
             int halves = GetCompositionGapHalfCount(lineIndex);
@@ -1063,6 +1081,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
         for (int lineIndex = firstVisibleLine; lineIndex <= lastVisibleLine; lineIndex++)
         {
+            if (IsCoveredByComposition(lineIndex))
+            {
+                continue;
+            }
+
             TerminalLineLayout line = _lines[lineIndex];
             double top = contentTop + (lineIndex * _cellSize.Height);
             int halves = GetCompositionGapHalfCount(lineIndex);
@@ -1127,18 +1150,28 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
 
         DrawHints(drawingContext, firstVisibleLine, lastVisibleLine, contentTop, contentLeft);
+        if (compositionShiftRows > 0)
+        {
+            drawingContext.Pop();
+        }
+
         UpdateBlinkTimer(sawBlinkingContent);
     }
 
     private int GetCompositionGapHalfCount(int lineIndex) =>
-        _compositionGap is { } gap && gap.Line == lineIndex ? 2 : 1;
+        _compositionFlow is { } flow && flow.Line == lineIndex ? 2 : 1;
+
+    /// <summary>The rows below the cursor row that a wrapped composition runs over are left blank.</summary>
+    private bool IsCoveredByComposition(int lineIndex) =>
+        _compositionFlow is { } flow && lineIndex > flow.Line && lineIndex <= flow.Line + flow.EndRow;
 
     // The composition row is painted twice: once clipped to the cells left of the cursor, once
-    // clipped to the cells from the cursor on and translated right by the composition width.
-    // Returns how many pushes were made so the caller can pop them.
+    // clipped to the cells from the cursor on and moved to where the composition ends (right on
+    // the same row, or down onto the row it wrapped to). Returns how many pushes were made so the
+    // caller can pop them.
     private int PushCompositionGapHalf(DrawingContext drawingContext, int lineIndex, int half, double top, double contentLeft)
     {
-        if (_compositionGap is not { } gap || gap.Line != lineIndex)
+        if (_compositionFlow is not { } gap || gap.Line != lineIndex)
         {
             return 0;
         }
@@ -1154,7 +1187,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return 1;
         }
 
-        drawingContext.PushTransform(new TranslateTransform(gap.Width, 0));
+        drawingContext.PushTransform(new TranslateTransform(
+            (gap.EndColumn - gap.Column) * _cellSize.Width,
+            gap.EndRow * _cellSize.Height));
         drawingContext.PushClip(new RectangleGeometry(new Rect(splitX, clipTop, Far, clipHeight)));
         return 2;
     }

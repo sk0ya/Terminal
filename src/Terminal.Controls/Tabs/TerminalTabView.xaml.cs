@@ -1857,15 +1857,6 @@ public partial class TerminalTabView : UserControl
             Math.Max(0, viewport.ViewportRight - viewport.ViewportLeft),
             Math.Max(0, viewport.ViewportBottom - viewport.ViewportTop));
         UpdateInputProxyFont(charWidth);
-        Size proxyTextSize = string.IsNullOrEmpty(TerminalInputProxy.Text)
-            ? new Size(charWidth, charHeight)
-            : MeasureTerminalText(TerminalInputProxy.Text);
-        double proxyWidth = Math.Max(2, Math.Max(charWidth, Math.Ceiling(proxyTextSize.Width + 4)));
-        double proxyHeight = Math.Max(2, Math.Max(charHeight, Math.Ceiling(proxyTextSize.Height)));
-        TerminalInputProxy.Width = proxyWidth;
-        TerminalInputProxy.Height = proxyHeight;
-        TerminalInputProxy.FlowDirection = FlowDirection.LeftToRight;
-        TerminalInputProxy.CaretBrush = Brushes.Transparent;
 
         // Folds only ever cover scrollback, so the screen just moves up by what they hide.
         int absoluteCursorLine = ResolveRenderedCursorLine(
@@ -1873,41 +1864,61 @@ public partial class TerminalTabView : UserControl
             _terminalBuffer.ScrollbackLineCount - _foldMap.HiddenLineCount,
             _terminalBuffer.IsAlternateScreenActive,
             CurrentSurface.LineCount);
-        double left = viewport.ContentLeft + (_terminalBuffer.CursorColumn * charWidth);
-        double top = viewport.ContentTop + (absoluteCursorLine * charHeight);
+        int cursorColumn = _terminalBuffer.CursorColumn;
+        double rowLeft = viewport.ContentLeft;
+        double rowTop = viewport.ContentTop + (absoluteCursorLine * charHeight);
+        double left = rowLeft + (cursorColumn * charWidth);
 
-        Rect proxyBounds = CalculateProxyBounds(left, top, proxyWidth, proxyHeight, viewportBounds);
-        Canvas.SetLeft(TerminalInputProxy, proxyBounds.Left);
-        Canvas.SetTop(TerminalInputProxy, proxyBounds.Top);
+        // The proxy covers the cursor's whole row and the rows below it: its first line starts at the
+        // cursor column and the text wraps at the terminal's right edge, the way the shell will lay
+        // out the committed text. RichTextBox insets its text a few pixels; the box is widened and
+        // moved left by that much so the text itself lines up with the cells.
+        int columns = Math.Max(1, _terminalBuffer.Columns);
+        TerminalInputProxy.FlowDirection = FlowDirection.LeftToRight;
+        TerminalInputProxy.CaretBrush = Brushes.Transparent;
+        Canvas.SetTop(TerminalInputProxy, rowTop);
+        TerminalInputProxy.LayOutOnGrid(cursorColumn * charWidth, columns * charWidth, charHeight);
+        double insetLeft = TerminalInputProxy.ContentInsetLeft;
+        Canvas.SetLeft(TerminalInputProxy, rowLeft - insetLeft);
+        // The history popup hangs off the proxy; keep it over the cursor, not the row's start.
+        HistoryPopup.HorizontalOffset = insetLeft + (cursorColumn * charWidth);
         TerminalInputProxy.UpdateLayout();
 
-        // Make room for the composition: the grid paints the rest of the cursor row shifted right
-        // by whole cells, so the proxy's text sits in the gap instead of on top of existing text.
-        if (ShouldUseProxyCaret() && charWidth > 0)
+        bool cursorRowVisible = rowTop + charHeight > viewportBounds.Top && rowTop < viewportBounds.Bottom;
+        TerminalCompositionFlow? flow = null;
+        Rect? proxyCaretBounds = null;
+        if (ShouldUseProxyCaret() && charWidth > 0 && charHeight > 0)
         {
-            int compositionCells = (int)Math.Ceiling((proxyTextSize.Width / charWidth) - 0.05);
-            TerminalOutput.SetCompositionGap(
-                absoluteCursorLine,
-                _terminalBuffer.CursorColumn,
-                Math.Max(0, compositionCells) * charWidth);
-        }
-        else
-        {
-            TerminalOutput.ClearCompositionGap();
+            if (!cursorRowVisible)
+            {
+                // Scrolled away from the input: keep the composition on screen at the nearest edge
+                // rather than typing blind. The grid is left alone - the cursor row isn't shown.
+                double clampedTop = Math.Clamp(rowTop, viewportBounds.Top, Math.Max(viewportBounds.Top, viewportBounds.Bottom - charHeight));
+                Canvas.SetTop(TerminalInputProxy, clampedTop);
+            }
+            else if (TerminalInputProxy.TryGetEndLocation(charHeight, out int endRow, out double endX))
+            {
+                int endColumn = (int)Math.Ceiling((endX / charWidth) - 0.05);
+                int shiftRows = ResolveCompositionShiftRows(rowTop, endRow, charHeight, viewportBounds);
+                double proxyTop = rowTop - (shiftRows * charHeight);
+                if (shiftRows > 0)
+                {
+                    Canvas.SetTop(TerminalInputProxy, proxyTop);
+                }
+
+                flow = new TerminalCompositionFlow(absoluteCursorLine, cursorColumn, endRow, endColumn, shiftRows);
+                if (TerminalInputProxy.TryGetCaretLocation(charHeight, out int caretRow, out double caretX))
+                {
+                    proxyCaretBounds = new Rect(rowLeft + caretX, proxyTop + (caretRow * charHeight), 0, charHeight);
+                }
+            }
         }
 
-        Rect? proxyCaretBounds = ShouldUseProxyCaret()
-            && TryGetInputProxyCaretBounds(
-            proxyBounds,
-            charHeight,
-            out Rect resolvedProxyCaretBounds)
-            ? resolvedProxyCaretBounds
-            : null;
-        (_, Rect cursorBounds) = CalculateOverlayLayout(
+        TerminalOutput.SetCompositionFlow(flow);
+
+        Rect cursorBounds = CalculateCursorBounds(
             left,
-            top,
-            proxyWidth,
-            proxyHeight,
+            rowTop,
             charWidth,
             charHeight,
             viewportBounds,
@@ -1915,6 +1926,29 @@ public partial class TerminalTabView : UserControl
             proxyCaretBounds,
             _terminalBuffer.CursorCellWidth);
         UpdateCursorOverlay(cursorBounds, absoluteCursorLine, invertCell: proxyCaretBounds is null);
+    }
+
+    /// <summary>
+    /// How many rows the screen moves up so a composition that wraps past the bottom row stays in
+    /// view, as the shell's own wrap would scroll it once the text is committed. Never so far that
+    /// the cursor row itself leaves the top.
+    /// </summary>
+    internal static int ResolveCompositionShiftRows(double cursorRowTop, int compositionEndRow, double charHeight, Rect viewportBounds)
+    {
+        if (charHeight <= 0 || compositionEndRow <= 0)
+        {
+            return 0;
+        }
+
+        double overflow = cursorRowTop + ((compositionEndRow + 1) * charHeight) - viewportBounds.Bottom;
+        if (overflow <= 0.5)
+        {
+            return 0;
+        }
+
+        int wanted = (int)Math.Ceiling((overflow - 0.5) / charHeight);
+        int available = Math.Max(0, (int)Math.Floor((cursorRowTop - viewportBounds.Top + 0.5) / charHeight));
+        return Math.Min(wanted, available);
     }
 
     // The proxy shows the IME composition where the committed text will go, so it has to draw it
@@ -1931,6 +1965,8 @@ public partial class TerminalTabView : UserControl
         _inputProxyFontKey = key;
         TerminalInputProxy.FontFamily = TerminalOutput.CreateInputFontFamily();
         TerminalInputProxy.FontSize = TerminalOutput.FontSize;
+        TerminalInputProxy.Document.FontFamily = TerminalInputProxy.FontFamily;
+        TerminalInputProxy.Document.FontSize = TerminalInputProxy.FontSize;
     }
 
     private void ResetInputProxyText()
@@ -1951,11 +1987,9 @@ public partial class TerminalTabView : UserControl
         QueueOverlayStateUpdate();
     }
 
-    internal static (Rect ProxyBounds, Rect CursorBounds) CalculateOverlayLayout(
+    internal static Rect CalculateCursorBounds(
         double cursorLeft,
         double cursorTop,
-        double proxyWidth,
-        double proxyHeight,
         double charWidth,
         double charHeight,
         Rect viewportBounds,
@@ -1963,10 +1997,9 @@ public partial class TerminalTabView : UserControl
         Rect? proxyCaretBounds = null,
         int cursorCellWidth = 1)
     {
-        Rect proxyBounds = CalculateProxyBounds(cursorLeft, cursorTop, proxyWidth, proxyHeight, viewportBounds);
         double visualCursorLeft = proxyCaretBounds?.Left ?? cursorLeft;
         double visualCursorTop = proxyCaretBounds?.Top ?? cursorTop;
-        Rect cursorBounds = CalculateCursorOverlayBounds(
+        return CalculateCursorOverlayBounds(
             visualCursorLeft,
             visualCursorTop,
             charWidth,
@@ -1975,7 +2008,6 @@ public partial class TerminalTabView : UserControl
             cursorShape,
             // While composing, the caret sits inside the composition text, not on a grid cell.
             proxyCaretBounds is null ? cursorCellWidth : 1);
-        return (proxyBounds, cursorBounds);
     }
 
     internal static int ResolveRenderedCursorLine(
@@ -2033,34 +2065,6 @@ public partial class TerminalTabView : UserControl
         TerminalCursorOverlay.Visibility = Visibility.Visible;
     }
 
-    private bool TryGetInputProxyCaretBounds(Rect proxyBounds, double charHeight, out Rect caretBounds)
-    {
-        caretBounds = Rect.Empty;
-        if (!HasPendingProxyText())
-        {
-            return false;
-        }
-
-        int caretIndex = Math.Clamp(TerminalInputProxy.CaretIndex, 0, TerminalInputProxy.Text.Length);
-        string prefix = caretIndex == 0
-            ? string.Empty
-            : TerminalInputProxy.Text[..caretIndex];
-        double caretOffset = string.IsNullOrEmpty(prefix)
-            ? 0
-            : Math.Ceiling(MeasureTerminalText(prefix).Width);
-        if (double.IsNaN(caretOffset) || double.IsInfinity(caretOffset))
-        {
-            return false;
-        }
-
-        caretBounds = new Rect(
-            proxyBounds.Left + caretOffset,
-            proxyBounds.Top,
-            0,
-            Math.Max(0, charHeight));
-        return true;
-    }
-
     private static Rect CalculateCursorOverlayBounds(
         double left,
         double top,
@@ -2095,12 +2099,6 @@ public partial class TerminalTabView : UserControl
 
         (double overlayLeft, double overlayTop) = ClampToViewport(left, top, overlayWidth, overlayHeight, viewportBounds);
         return new Rect(overlayLeft, overlayTop, overlayWidth, overlayHeight);
-    }
-
-    private static Rect CalculateProxyBounds(double left, double top, double width, double height, Rect viewportBounds)
-    {
-        (double proxyLeft, double proxyTop) = ClampToViewport(left, top, width, height, viewportBounds);
-        return new Rect(proxyLeft, proxyTop, width, height);
     }
 
     private static (double Left, double Top) ClampToViewport(double left, double top, double width, double height, Rect viewportBounds)
@@ -3262,28 +3260,6 @@ public partial class TerminalTabView : UserControl
             new Size(TerminalScrollHost.ActualWidth, TerminalScrollHost.ActualHeight),
             new Size(TerminalViewportHost.ActualWidth, TerminalViewportHost.ActualHeight),
             contentPadding);
-    }
-
-    private Size MeasureTerminalText(string text)
-    {
-        var typeface = new Typeface(
-            TerminalInputProxy.FontFamily,
-            TerminalOutput.FontStyle,
-            TerminalOutput.FontWeight,
-            TerminalOutput.FontStretch);
-
-        var sample = new FormattedText(
-            string.IsNullOrEmpty(text) ? " " : text,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            typeface,
-            TerminalOutput.FontSize,
-            Brushes.White,
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
-
-        return new Size(
-            Math.Max(sample.WidthIncludingTrailingWhitespace, 1.0),
-            Math.Max(sample.Height, 1.0));
     }
 
     private void UpdateWindowTitle()
