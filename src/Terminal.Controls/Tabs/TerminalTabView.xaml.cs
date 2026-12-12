@@ -945,7 +945,10 @@ public partial class TerminalTabView : UserControl
     private void OnTerminalOutputSizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateTerminalSurfaceViewportFloor();
-        QueueTerminalViewportSizeUpdate();
+        // その場で桁数を決めて折り返し直し、描き直す。SizeChanged はレイアウトの中で上がるので、ここで中身を
+        // 差し替えれば同じフレームのうちに測り直されて描かれる。後回し（Loaded 優先度）にすると、新しい大きさの
+        // 枠に古い桁数の中身を一度描いてから次のフレームで直すことになり、縁を引きずる間ずっと 1 拍遅れて見えた。
+        UpdateTerminalViewportSize(renderNow: true);
     }
 
     private void UpdateTerminalSurfaceViewportFloor()
@@ -968,14 +971,14 @@ public partial class TerminalTabView : UserControl
         }, DispatcherPriority.Loaded);
     }
 
-    private void UpdateTerminalViewportSize()
+    private void UpdateTerminalViewportSize(bool renderNow = false)
     {
         var (columns, rows) = CalculateTerminalSize();
         bool viewChanged = _viewportState.UpdateSize(columns, rows);
         if (viewChanged)
         {
             RenumberOutputTaps(() => _terminalBuffer.Resize(columns, rows));
-            RequestDocumentRender();
+            RequestDocumentRender(immediate: renderNow);
         }
 
         bool hasSession = _session is not null;

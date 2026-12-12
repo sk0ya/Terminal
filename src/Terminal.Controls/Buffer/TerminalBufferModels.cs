@@ -15,10 +15,7 @@ internal sealed class TerminalLine
     public TerminalLine(int columns, TerminalStyle blankStyle)
     {
         Cells = new TerminalCell[columns];
-        for (int index = 0; index < columns; index++)
-        {
-            Cells[index] = TerminalCell.CreateBlank(blankStyle);
-        }
+        Array.Fill(Cells, TerminalCell.CreateBlank(blankStyle));
     }
 
     public TerminalCell[] Cells { get; }

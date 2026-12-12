@@ -5,6 +5,9 @@ namespace Terminal.Buffer;
 
 internal static class TerminalLineSnapshotBuilder
 {
+    [ThreadStatic] private static StringBuilder? t_text;
+    [ThreadStatic] private static List<AnsiTerminalBuffer.TerminalRenderSegmentSnapshot>? t_segments;
+
     public static string ExtractPlainText(TerminalLine line)
     {
         var builder = new StringBuilder(line.Cells.Length);
@@ -38,8 +41,11 @@ internal static class TerminalLineSnapshotBuilder
                 line.Images.ToArray());
         }
 
-        var text = new StringBuilder();
-        var segments = new List<AnsiTerminalBuffer.TerminalRenderSegmentSnapshot>();
+        // スナップショットは折り返し直しのたびにスクロールバックの行数ぶん作るので、作業用の入れ物は使い回す。
+        StringBuilder text = t_text ??= new StringBuilder(256);
+        List<AnsiTerminalBuffer.TerminalRenderSegmentSnapshot> segments = t_segments ??= new(16);
+        text.Clear();
+        segments.Clear();
         ResolvedStyle? currentStyle = null;
         int currentSegmentCellLength = 0;
         for (int column = 0; column < visibleLength; column++)
@@ -77,7 +83,7 @@ internal static class TerminalLineSnapshotBuilder
             line.Images.ToArray());
     }
 
-    private static int FindVisibleLength(TerminalLine line, int cursorColumn)
+    internal static int FindVisibleLength(TerminalLine line, int cursorColumn)
     {
         for (int column = line.Cells.Length - 1; column >= 0; column--)
         {

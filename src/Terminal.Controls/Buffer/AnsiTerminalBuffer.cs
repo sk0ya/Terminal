@@ -122,6 +122,7 @@ internal sealed partial class AnsiTerminalBuffer
     private readonly Color[] _ansiPalette = TerminalColorTheme.Default.AnsiPalette.ToArray();
     private readonly TerminalScreenStore _screenStore;
     private readonly List<TerminalRenderLineSnapshot> _scrollbackRenderCache = [];
+    private readonly List<int> _reflowOrigins = [];
     private readonly VtParser _parser;
     private readonly StringBuilder _pendingClusterText = new();
     private readonly Dictionary<int, bool> _savedPrivateModes = [];
@@ -440,7 +441,8 @@ internal sealed partial class AnsiTerminalBuffer
             out int savedCursorRow,
             out int savedCursorColumn,
             out bool mappedCursorWrapPending,
-            out bool mappedSavedCursorWrapPending);
+            out bool mappedSavedCursorWrapPending,
+            _reflowOrigins);
 
         int screenStart = Math.Max(0, reflowed.Count - newRows);
         // The new screen is cut from the end of the document, but trailing blank rows are not
@@ -480,7 +482,44 @@ internal sealed partial class AnsiTerminalBuffer
         _savedCursorRow = Math.Clamp(targetStart + savedCursorRow - screenStart, 0, newRows - 1);
         _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, newColumns - 1);
         _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
-        RebuildScrollbackRenderCache();
+        RebuildScrollbackRenderCacheAfterReflow(source, historyStart);
+    }
+
+    /// <summary>
+    /// 折り返し直しの後のスクロールバックの描画キャッシュ。中身をそのまま運んだ行（<see cref="_reflowOrigins"/>）は
+    /// 元の行のスナップショットが今も正しいので使い回す。幅を変えるたびに全行を作り直すと、引きずりの間じゅう
+    /// 何十 MB も捨てて GC が描画を止めていた。
+    /// </summary>
+    private void RebuildScrollbackRenderCacheAfterReflow(List<TerminalLine> source, int historyStart)
+    {
+        int oldScrollbackCount = _scrollbackRenderCache.Count;
+        TerminalRenderLineSnapshot[] previous = _scrollbackRenderCache.ToArray();
+        _scrollbackRenderCache.Clear();
+        for (int index = 0; index < _scrollback.Count; index++)
+        {
+            TerminalLine line = _scrollback[index];
+            int originIndex = historyStart + index;
+            int origin = originIndex < _reflowOrigins.Count ? _reflowOrigins[originIndex] : -1;
+            if (origin >= 0 && origin < oldScrollbackCount && origin < source.Count &&
+                CanReuseSnapshot(source[origin], line, previous[origin]))
+            {
+                _scrollbackRenderCache.Add(previous[origin]);
+                continue;
+            }
+
+            _scrollbackRenderCache.Add(CreateLineSnapshot(line, -1, showCursor: false));
+        }
+
+        _scrollbackCombinedCacheDirty = true;
+    }
+
+    // 運んだ行は元の行と [0, 中身の長さ) が同じで、その後ろは既定の空白。元の行の見えている長さが同じなら
+    // 元の行の後ろも既定の空白だった（色付きの空白なら見えている長さに入る）ので、スナップショットは一致する。
+    private static bool CanReuseSnapshot(TerminalLine original, TerminalLine carried, TerminalRenderLineSnapshot snapshot)
+    {
+        return ReferenceEquals(original, carried) ||
+            (original.LineSize == carried.LineSize &&
+             snapshot.CellLength == TerminalLineSnapshotBuilder.FindVisibleLength(carried, -1));
     }
 
 
