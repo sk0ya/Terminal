@@ -56,7 +56,8 @@ internal static class TerminalReflowCalculator
         out int savedCursorTargetColumn,
         out bool cursorTargetWrapPending,
         out bool savedCursorTargetWrapPending,
-        List<int>? origins = null)
+        List<int>? origins = null,
+        bool keepWidthOfUnchangedLines = false)
     {
         // 幅を変えるたび（ウィンドウやペインの縁を引きずる間は毎フレーム）スクロールバックの全行を通るので、
         // 論理行ごとの作業用リストは使い回す。1 万行で 1 回 100ms を超え、描画が引きずりに 1 拍遅れていた。
@@ -70,7 +71,7 @@ internal static class TerminalReflowCalculator
         while (sourceRow < source.Count)
         {
             int logicalStart = sourceRow;
-            if (TryCarryVerbatim(source[sourceRow], targetColumns, out TerminalLine? carried))
+            if (TryCarryVerbatim(source[sourceRow], targetColumns, keepWidthOfUnchangedLines, out TerminalLine? carried))
             {
                 // 1 行で完結し、新しい幅にそのまま収まる行（大半の行）は中身が変わらない。同じ幅なら行そのものを、
                 // 幅が違えば中身を写しただけの行を置き、呼び出し側が描画用のスナップショットも使い回せるよう元の行を伝える。
@@ -192,9 +193,11 @@ internal static class TerminalReflowCalculator
 
     /// <summary>
     /// 折り返しの続きを持たず、画像も無く、中身が新しい幅に収まる行を、一般の手順と同じ結果になる形で運ぶ。
-    /// 同じ幅で行末の後ろが既定の空白だけなら行そのものを返す（一般の手順でも同じ中身の行ができる）。
+    /// 行末の後ろが既定の空白だけなら行そのものを返す（一般の手順でも同じ中身の行ができる）。幅の違う行を
+    /// そのまま返すのは <paramref name="keepWidth"/> のときだけ：スクロールバックの行は桁で書き込まれず、
+    /// 読む側は行の長さで止まるので、新しい幅の配列を作り直さなくてよい（画面に入る行は呼び出し側が揃える）。
     /// </summary>
-    private static bool TryCarryVerbatim(TerminalLine line, int targetColumns, out TerminalLine carried)
+    private static bool TryCarryVerbatim(TerminalLine line, int targetColumns, bool keepWidth, out TerminalLine carried)
     {
         carried = line;
         if (ContinuesOnNextRow(line) || line.Images.Count > 0)
@@ -219,7 +222,7 @@ internal static class TerminalReflowCalculator
         }
 
         long writtenAt = line.WrittenAtUtcTicks;
-        if (!line.IsWrapped && line.Cells.Length == targetColumns && TailIsDefaultBlank(line, length))
+        if (!line.IsWrapped && (keepWidth || line.Cells.Length == targetColumns) && TailIsDefaultBlank(line, length))
         {
             return true;
         }

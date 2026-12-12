@@ -17,6 +17,36 @@ internal sealed class TerminalScreenStore
     public List<TerminalLine> Screen { get; private set; }
     public List<TerminalLine> Scrollback { get; } = [];
 
+    /// <summary>Adds the hyperlink number of every cell this store holds (screen, scrollback and the
+    /// kept primary screens) to <paramref name="numbers"/>.</summary>
+    public void CollectHyperlinkNumbers(HashSet<int> numbers)
+    {
+        Collect(Screen);
+        Collect(Scrollback);
+        Collect(_primaryScreenBackup);
+        Collect(_pendingPrimaryScreenBackup);
+        Collect(_leavingRows);
+
+        void Collect(List<TerminalLine>? lines)
+        {
+            if (lines is null)
+            {
+                return;
+            }
+
+            foreach (TerminalLine line in lines)
+            {
+                foreach (TerminalCell cell in line.Cells)
+                {
+                    if (cell.HyperlinkNumber != 0)
+                    {
+                        numbers.Add(cell.HyperlinkNumber);
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>The primary screen as it was when the alternate screen was entered; null outside it.</summary>
     public IReadOnlyList<TerminalLine>? PrimaryScreenBackup => _primaryScreenBackup;
     public int ScrollbackLimit => _scrollbackLimit;

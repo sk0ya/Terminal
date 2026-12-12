@@ -442,7 +442,8 @@ internal sealed partial class AnsiTerminalBuffer
             out int savedCursorColumn,
             out bool mappedCursorWrapPending,
             out bool mappedSavedCursorWrapPending,
-            _reflowOrigins);
+            _reflowOrigins,
+            keepWidthOfUnchangedLines: true);
 
         int screenStart = Math.Max(0, reflowed.Count - newRows);
         // The new screen is cut from the end of the document, but trailing blank rows are not
@@ -471,7 +472,8 @@ internal sealed partial class AnsiTerminalBuffer
         const int targetStart = 0;
         for (int row = 0; row < copiedRows; row++)
         {
-            screen[targetStart + row] = reflowed[screenStart + row];
+            // 中身の変わらない行は元の幅の配列のまま運ばれてくる。画面の行は桁で書き込まれるので今の幅に揃える。
+            screen[targetStart + row] = WithColumns(reflowed[screenStart + row], newColumns);
         }
 
         _screenStore.ApplyReflow(screen, history);
@@ -483,6 +485,24 @@ internal sealed partial class AnsiTerminalBuffer
         _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, newColumns - 1);
         _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
         RebuildScrollbackRenderCacheAfterReflow(source, historyStart);
+    }
+
+    private static TerminalLine WithColumns(TerminalLine line, int columns)
+    {
+        if (line.Cells.Length == columns)
+        {
+            return line;
+        }
+
+        var sized = new TerminalLine(columns, TerminalStyle.Default)
+        {
+            IsWrapped = line.IsWrapped,
+            LineSize = line.LineSize,
+            WrittenAtUtcTicks = line.WrittenAtUtcTicks,
+        };
+        Array.Copy(line.Cells, sized.Cells, Math.Min(columns, line.Cells.Length));
+        sized.Images.AddRange(line.Images);
+        return sized;
     }
 
     /// <summary>
@@ -2558,6 +2578,41 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         _currentHyperlink = string.IsNullOrEmpty(uri) ? null : _hyperlinks.Open(uri, id);
+        if (_hyperlinks.NeedsSweep)
+        {
+            SweepHyperlinks();
+        }
+    }
+
+    /// <summary>
+    /// マスはリンクを番号でしか持たないので、作ったリンクは表に載せたままにしている。溜まってきたら、
+    /// この端末のマスとペン（今の・保存した・代替画面に入る前の）がまだ指しているものだけを残す。
+    /// このバッファの解析と同じスレッドで走るので、走査中にマスが書き換わることはない。
+    /// </summary>
+    private void SweepHyperlinks()
+    {
+        var live = new HashSet<int>();
+        _screenStore.CollectHyperlinkNumbers(live);
+        AddLive(live, _currentHyperlink);
+        AddLive(live, _savedHyperlink);
+        foreach (ScreenState? state in new[] { _primaryScreenBackup, _pendingSyntheticAlternateScreenBackup })
+        {
+            if (state is { } kept)
+            {
+                AddLive(live, kept.CurrentHyperlink);
+                AddLive(live, kept.SavedHyperlink);
+            }
+        }
+
+        _hyperlinks.Sweep(live);
+
+        static void AddLive(HashSet<int> live, TerminalHyperlink? link)
+        {
+            if (link is not null)
+            {
+                live.Add(link.Number);
+            }
+        }
     }
 
     private void DispatchOscClipboard(string value)

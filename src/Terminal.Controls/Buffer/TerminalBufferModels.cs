@@ -46,6 +46,11 @@ internal sealed class TerminalLine
 /// </summary>
 internal readonly record struct TerminalCell
 {
+    // 参照を持たない：文字は <see cref="TerminalCellText"/>、リンクは <see cref="TerminalHyperlinkTable"/> の番号。
+    // マスの配列が参照を含まなければ GC は中を辿らない（スクロールバック 1 万行で 120 万マスある）。
+    // 番号は同じ文字・同じリンクなら同じなので、既定の等価比較（欄どうし）は以前の文字列・参照の比較と一致する。
+    private readonly int _text;
+    private readonly int _link;
     private readonly byte _width;
 
     public TerminalCell(string Text, TerminalStyle Style, TerminalHyperlink? Hyperlink, bool IsContinuation, int Width)
@@ -57,9 +62,20 @@ internal readonly record struct TerminalCell
         this.Width = Width;
     }
 
-    public string Text { get; init; }
+    public string Text
+    {
+        get => TerminalCellText.Get(_text);
+        init => _text = TerminalCellText.Intern(value);
+    }
+
     public TerminalStyle Style { get; init; }
-    public TerminalHyperlink? Hyperlink { get; init; }
+
+    public TerminalHyperlink? Hyperlink
+    {
+        get => TerminalHyperlinkTable.Get(_link);
+        init => _link = value?.Number ?? 0;
+    }
+
     public bool IsContinuation { get; init; }
 
     public int Width
@@ -67,6 +83,15 @@ internal readonly record struct TerminalCell
         get => _width;
         init => _width = (byte)Math.Clamp(value, 0, byte.MaxValue);
     }
+
+    /// <summary>文字の番号（<see cref="TerminalCellText"/>）。文字列を引かずに比べるときに使う。</summary>
+    internal int TextId => _text;
+
+    /// <summary>リンクの番号。0 はリンク無し。</summary>
+    internal int HyperlinkNumber => _link;
+
+    /// <summary>Null, empty or a single space (any style): nothing of its own to show.</summary>
+    internal bool HasBlankText => TerminalCellText.IsBlank(_text);
 
     public static TerminalCell CreateBlank(TerminalStyle style) =>
         new(" ", style, Hyperlink: null, IsContinuation: false, Width: 1);
