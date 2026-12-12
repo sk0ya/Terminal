@@ -119,6 +119,51 @@ public sealed class TerminalScrollStateTests
         Assert.Equal(new TerminalScrollLineWindow(0, -1, 0, -1), state.GetLineWindow(0, 10, 0));
     }
 
+    [Fact]
+    public void ShrinkingTheViewKeepsTheLastRowInSight()
+    {
+        // Dragging a window edge: the view loses a row while it shows the bottom.
+        var state = StateWithContent(20, 20, viewport: 50);
+        state.SetVerticalOffset(150);
+
+        state.SetViewport(50, 40);
+
+        Assert.Equal(160, state.VerticalOffset);
+    }
+
+    [Fact]
+    public void ReflowThatAddsRowsKeepsTheLastRowInSight()
+    {
+        var state = StateWithContent(20, 20, viewport: 50);
+        state.SetVerticalOffset(150);
+
+        state.UpdateMetrics(Content(20, 22, 10, 10));
+
+        Assert.Equal(170, state.VerticalOffset);
+    }
+
+    [Fact]
+    public void AViewReadingScrollbackStaysWhereItIsWhenResized()
+    {
+        var state = StateWithContent(20, 20, viewport: 50);
+        state.SetVerticalOffset(90);
+
+        state.SetViewport(50, 40);
+        state.UpdateMetrics(Content(20, 22, 10, 10));
+
+        Assert.Equal(90, state.VerticalOffset);
+    }
+
+    [Fact]
+    public void ContentThatFitsStaysAtTheTopAsItGrows()
+    {
+        var state = StateWithContent(20, 3, viewport: 50);
+
+        state.UpdateMetrics(Content(20, 20, 10, 10));
+
+        Assert.Equal(0, state.VerticalOffset);
+    }
+
     private static TerminalScrollState StateWithContent(int cells, int lines, double viewport)
     {
         var state = new TerminalScrollState();

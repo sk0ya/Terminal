@@ -67,6 +67,24 @@ public sealed class TerminalTabViewViewportTests
         Assert.Equal(expected, result);
     }
 
+    [Theory]
+    [InlineData(0, -23, 0, true)]     // the view got a row shorter: offset untouched
+    [InlineData(0, 23, 0, true)]
+    [InlineData(0, 0, 46, true)]      // the content grew without a render (folds)
+    [InlineData(-23, 0, 0, false)]    // the reader scrolled
+    [InlineData(-23, 23, -23, false)] // growing clamped the offset: it moved, so it is re-read
+    [InlineData(0, 0, 0, false)]
+    public void ResizeOnlyScrollChangeIsOneWhereTheOffsetDidNotMove(
+        double verticalChange,
+        double viewportHeightChange,
+        double extentHeightChange,
+        bool expected)
+    {
+        bool result = TerminalTabView.IsResizeOnlyScrollChange(verticalChange, viewportHeightChange, extentHeightChange);
+
+        Assert.Equal(expected, result);
+    }
+
     [Fact]
     public void ResolveRestoredVerticalOffsetPinsAlternateScreenToTop()
     {

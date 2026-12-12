@@ -2344,6 +2344,22 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
+        if (IsResizeOnlyScrollChange(e.VerticalChange, e.ViewportHeightChange, e.ExtentHeightChange))
+        {
+            // The view changed size; nobody moved the reading position. Shrinking keeps the old
+            // offset, so the bottom rows slide out under the view. Reading that as "scrolled up"
+            // stopped following, and every later resize step kept (and grew) the gap: dragging a
+            // window edge pushed the prompt out of sight a row at a time. Keep the follow state and
+            // pin back to the bottom in the same layout pass.
+            if (_viewportState.FollowOutput && !_terminalBuffer.IsAlternateScreenActive)
+            {
+                TerminalOutput.SetVerticalOffset(Math.Max(0, TerminalOutput.ExtentHeight - TerminalOutput.ViewportHeight));
+            }
+
+            QueueOverlayStateUpdate();
+            return;
+        }
+
         UpdateFollowOutputState();
         // Reposition the cursor/input overlay so it tracks the content as the user scrolls
         // (and hides once the cursor line leaves the viewport) rather than staying pinned.
@@ -2372,7 +2388,11 @@ public partial class TerminalTabView : UserControl
             preservedDistanceFromBottom,
             TerminalOutput.ExtentHeight,
             TerminalOutput.ViewportHeight);
-        TerminalScrollHost.ScrollToVerticalOffset(targetOffset);
+        // Set it on the surface itself, not through the ScrollViewer: the ScrollViewer queues the
+        // scroll and applies it on a later layout pass, so a render inside a resize (reflow adds a
+        // row, the offset still points at the old bottom) was drawn one frame off and then jumped.
+        // The surface reports the new offset back to the ScrollViewer (InvalidateScrollInfo).
+        TerminalOutput.SetVerticalOffset(targetOffset);
         if (isAlternateScreenActive)
         {
             TerminalScrollHost.ScrollToHorizontalOffset(0);
@@ -3214,6 +3234,13 @@ public partial class TerminalTabView : UserControl
     {
         Size size = TerminalOutput.CharacterCellSize;
         return (Math.Max(size.Width, 1.0), Math.Max(size.Height, 1.0));
+    }
+
+    /// <summary>A scroll notification caused only by the view or the content changing size: the
+    /// offset itself did not move, so it says nothing about where the reader wants to be.</summary>
+    internal static bool IsResizeOnlyScrollChange(double verticalChange, double viewportHeightChange, double extentHeightChange)
+    {
+        return verticalChange == 0 && (viewportHeightChange != 0 || extentHeightChange != 0);
     }
 
     internal static bool ShouldRefreshViewportSize(double viewportWidthChange, double viewportHeightChange)

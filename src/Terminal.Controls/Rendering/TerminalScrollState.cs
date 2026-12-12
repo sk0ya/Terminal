@@ -36,8 +36,10 @@ internal sealed class TerminalScrollState
             return false;
         }
 
+        bool wasAtBottom = IsAtBottom;
         ViewportWidth = nextWidth;
         ViewportHeight = nextHeight;
+        KeepBottom(wasAtBottom);
         return true;
     }
 
@@ -45,6 +47,7 @@ internal sealed class TerminalScrollState
     {
         double previousWidth = ExtentWidth;
         double previousHeight = ExtentHeight;
+        bool wasAtBottom = IsAtBottom;
         ExtentWidth = Math.Max(
             ViewportFloorWidth,
             content.PaddingLeft + content.PaddingRight + (content.MaximumCellLength * content.CellWidth));
@@ -53,7 +56,36 @@ internal sealed class TerminalScrollState
             content.PaddingTop + content.PaddingBottom + (content.LineCount * content.CellHeight) +
             ComputeSubCellViewportRemainder(content.CellHeight, content.PaddingTop, content.PaddingBottom));
         CoerceOffsets();
+        KeepBottom(wasAtBottom);
         return !AreClose(previousWidth, ExtentWidth) || !AreClose(previousHeight, ExtentHeight);
+    }
+
+    /// <summary>The view shows the last row of content that is taller than the view: the offset is
+    /// at its maximum. Content that fits (nothing to scroll yet) is not "at the bottom"; it stays at
+    /// the top as it grows, and following new output there is the owner's call.</summary>
+    private bool IsAtBottom
+    {
+        get
+        {
+            double maxOffset = ExtentHeight - ViewportHeight;
+            return maxOffset > CloseTolerance && VerticalOffset >= maxOffset - CloseTolerance;
+        }
+    }
+
+    /// <summary>
+    /// A view that showed the last row keeps showing it when the viewport or the content changes
+    /// size. Without this the offset stays where it was: shrinking the view (dragging a window
+    /// edge) pushes the bottom rows out under it, and a reflow that adds rows leaves the prompt
+    /// below the view until the owner scrolls again - which it does through the ScrollViewer, whose
+    /// queued scroll lands a frame later, so every resize step drew the prompt a row too high and
+    /// then jumped. Re-anchoring here happens inside the same measure/arrange, before the frame.
+    /// </summary>
+    private void KeepBottom(bool wasAtBottom)
+    {
+        if (wasAtBottom)
+        {
+            VerticalOffset = Math.Max(0, ExtentHeight - ViewportHeight);
+        }
     }
 
     public bool SetHorizontalOffset(double offset) =>
