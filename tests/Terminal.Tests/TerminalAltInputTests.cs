@@ -58,6 +58,30 @@ public sealed class TerminalAltInputTests
         });
     }
 
+    /// <summary>
+    /// IME オフの打鍵はプロキシに溜めずにそのまま送る。プロキシ（RichTextBox）は文字を遅れて文書へ入れるので、
+    /// 溜めると TextInput の時点で空に見えて送られず、後の矢印・Tab・Enter が「IME 入力中」として捨てられていた。
+    /// </summary>
+    [Fact]
+    public void PlainTypingOnTheInputProxyIsSentStraightAwayAndNotLeftInTheProxy()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var (view, writes) = CreatePane();
+            var proxy = InputProxy(view);
+            var args = new TextCompositionEventArgs(Keyboard.PrimaryDevice, new TextComposition(InputManager.Current, proxy, "a"))
+            {
+                RoutedEvent = TextCompositionManager.PreviewTextInputEvent
+            };
+
+            proxy.RaiseEvent(args);
+
+            Assert.True(args.Handled);
+            Assert.Equal(["a"], writes);
+            Assert.Equal(string.Empty, ((TerminalInputTextBox)proxy).Text);
+        });
+    }
+
     [Theory]
     [InlineData(Key.Left, $"{Esc}[1;3D")]
     [InlineData(Key.Enter, $"{Esc}\r")]

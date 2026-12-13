@@ -746,14 +746,23 @@ public partial class TerminalTabView : UserControl
     /// this proxy, and a TextBox ignores system text, so without this handler Alt+V (Claude Code's image
     /// paste), PSReadLine's Alt+B/Alt+F and every other meta chord were silently dropped.
     /// </summary>
+    /// <remarks>
+    /// IME を通さない打鍵（IME オフ）もここでシェルへ直接送り、プロキシには入れない。プロキシの RichTextBox は
+    /// 打った文字を TextInput の後で遅れて文書へ入れるので、TextInput の時点ではまだ空で確定の送り出しが
+    /// 走らず、文字がプロキシに残っていた。残っている間は「IME で入力中」と見なされ、矢印・Tab・Enter が
+    /// シェルへ届かず、カーソルもプロキシの位置に描かれていた。IME の確定はプロキシに仮入力が入っている
+    /// ので、これまでどおりプロキシから流す。
+    /// </remarks>
     private void TerminalInputProxy_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (!string.IsNullOrEmpty(e.Text) || HasPendingProxyText())
+        if (HasPendingProxyText())
         {
             return;
         }
 
-        e.Handled = SendAltSystemText(e.SystemText);
+        e.Handled = string.IsNullOrEmpty(e.Text)
+            ? SendAltSystemText(e.SystemText)
+            : SendTerminalText(e.Text, prefixAltIfNeeded: true);
     }
 
     /// <summary>
