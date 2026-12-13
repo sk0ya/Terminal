@@ -92,7 +92,7 @@ internal sealed class TerminalLine
 /// <summary>
 /// 画面とスクロールバックの1マス。スクロールバック 10000 行×120 桁なら 120 万個並ぶので、大きさがそのまま
 /// ターミナル1本ぶんのメモリになる（以前は書式を WPF の <see cref="Color"/> のまま持って 184 バイト、
-/// 1本 200MB を超えていた）。幅は 0〜2 しか取らないので 1 バイトに詰める。
+/// 1本 200MB を超えていた）。書式は番号（<see cref="TerminalStyleTable"/>）にし、幅・継続の印と 1 つの int に詰めて 12 バイト。
 /// </summary>
 internal readonly record struct TerminalCell
 {
@@ -101,7 +101,13 @@ internal readonly record struct TerminalCell
     // 番号は同じ文字・同じリンクなら同じなので、既定の等価比較（欄どうし）は以前の文字列・参照の比較と一致する。
     private readonly int _text;
     private readonly int _link;
-    private readonly byte _width;
+    // 書式の番号（TerminalStyleTable）・幅・継続の印を 1 つの int に詰める。下位 3 ビット＝幅、次の 1 ビット＝継続、
+    // 残り＝書式の番号。書式を値のまま持つと詰め物込みで 32 バイト、こうすると 12 バイト。
+    private readonly int _packed;
+
+    private const int WidthMask = 0b111;
+    private const int ContinuationBit = 1 << 3;
+    private const int StyleShift = 4;
 
     public TerminalCell(string Text, TerminalStyle Style, TerminalHyperlink? Hyperlink, bool IsContinuation, int Width)
     {
@@ -118,7 +124,14 @@ internal readonly record struct TerminalCell
         init => _text = TerminalCellText.Intern(value);
     }
 
-    public TerminalStyle Style { get; init; }
+    public TerminalStyle Style
+    {
+        get => TerminalStyleTable.Get(StyleId);
+        init => _packed = (_packed & (WidthMask | ContinuationBit)) | (TerminalStyleTable.Intern(value) << StyleShift);
+    }
+
+    /// <summary>書式の番号（<see cref="TerminalStyleTable"/>）。同じ番号なら同じ書式。</summary>
+    internal int StyleId => (int)((uint)_packed >> StyleShift);
 
     public TerminalHyperlink? Hyperlink
     {
@@ -126,12 +139,17 @@ internal readonly record struct TerminalCell
         init => _link = value?.Number ?? 0;
     }
 
-    public bool IsContinuation { get; init; }
+    public bool IsContinuation
+    {
+        get => (_packed & ContinuationBit) != 0;
+        init => _packed = value ? _packed | ContinuationBit : _packed & ~ContinuationBit;
+    }
 
+    /// <summary>マスの幅（0〜2。詰める都合で 0〜7 に丸める）。</summary>
     public int Width
     {
-        get => _width;
-        init => _width = (byte)Math.Clamp(value, 0, byte.MaxValue);
+        get => _packed & WidthMask;
+        init => _packed = (_packed & ~WidthMask) | Math.Clamp(value, 0, WidthMask);
     }
 
     /// <summary>文字の番号（<see cref="TerminalCellText"/>）。文字列を引かずに比べるときに使う。</summary>

@@ -11,8 +11,9 @@ public sealed class TerminalCellLayoutTests
     public void CellStaysSmallBecauseScrollbackHoldsMillionsOfThem()
     {
         // 10000 行×120 桁で 120 万マス。書式を WPF の Color のまま持っていた頃は 184 バイトで、1 本 200MB を超えた。
+        // 書式を値で持っていた頃は 32 バイト。番号にして 12 バイト（常駐ホストも同じものを持つので効きは倍）。
         Assert.Equal(16, Unsafe.SizeOf<TerminalStyle>());
-        Assert.True(Unsafe.SizeOf<TerminalCell>() <= 40, $"TerminalCell is {Unsafe.SizeOf<TerminalCell>()} bytes");
+        Assert.Equal(12, Unsafe.SizeOf<TerminalCell>());
     }
 
     [Fact]
@@ -69,5 +70,37 @@ public sealed class TerminalCellLayoutTests
         Assert.False(cell.IsContinuation);
         Assert.Equal(0, continuation.Width);
         Assert.True(continuation.IsContinuation);
+    }
+
+    [Fact]
+    public void CellKeepsStyleWidthAndContinuationIndependently()
+    {
+        var style = TerminalStyle.Default with { Foreground = Color.FromRgb(10, 20, 30), Bold = true };
+        var cell = new TerminalCell("a", style, Hyperlink: null, IsContinuation: true, Width: 2);
+
+        Assert.Equal(style, cell.Style);
+        Assert.Equal(2, cell.Width);
+        Assert.True(cell.IsContinuation);
+
+        TerminalCell restyled = cell with { Style = TerminalStyle.Default };
+        Assert.Equal(TerminalStyle.Default, restyled.Style);
+        Assert.Equal(2, restyled.Width);
+        Assert.True(restyled.IsContinuation);
+
+        TerminalCell narrowed = cell with { Width = 1, IsContinuation = false };
+        Assert.Equal(style, narrowed.Style);
+    }
+
+    [Fact]
+    public void SameStyleIsSameCell()
+    {
+        // 書式は番号で持つので、等価比較（欄どうし）が書式の等価と一致しなければならない。
+        var a = new TerminalCell("x", TerminalStyle.Default with { Italic = true }, null, false, 1);
+        var b = new TerminalCell("x", new TerminalStyle(null, null, false, false, true, UnderlineStyle.None, null,
+            false, false, false, false, false, false), null, false, 1);
+
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, a with { Style = TerminalStyle.Default });
+        Assert.Equal(default(TerminalCell).Style, TerminalStyle.Default);
     }
 }
