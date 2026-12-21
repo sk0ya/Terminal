@@ -1572,13 +1572,26 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        bool containsText = Clipboard.ContainsText();
-        if (!_clipboardState.CanPaste(hasSession, containsText))
+        // Another process (a clipboard manager, Remote Desktop, …) may hold the clipboard open. WPF has
+        // already retried by the time it throws, so give up on this paste instead of crashing the UI thread.
+        bool containsText;
+        string text;
+        try
         {
+            containsText = Clipboard.ContainsText();
+            if (!_clipboardState.CanPaste(hasSession, containsText))
+            {
+                return;
+            }
+
+            text = Clipboard.GetText();
+        }
+        catch (System.Runtime.InteropServices.ExternalException ex)
+        {
+            SetStatus($"Paste failed: the clipboard is in use by another program ({ex.Message.Trim()}).");
             return;
         }
 
-        string text = Clipboard.GetText();
         TerminalPasteAction action = _clipboardState.ResolvePaste(
             hasSession, containsText, text, _terminalBuffer.BracketedPasteEnabled, multilinePasteApproved: false);
         if (action.Kind == TerminalPasteActionKind.ConfirmMultiline)
@@ -1606,7 +1619,20 @@ public partial class TerminalTabView : UserControl
 
     private bool CanPasteFromClipboard()
     {
-        return _session is not null && _clipboardState.CanPaste(hasSession: true, Clipboard.ContainsText());
+        if (_session is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return _clipboardState.CanPaste(hasSession: true, Clipboard.ContainsText());
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            // Busy clipboard: keep Paste enabled; trying it reports the failure in the status line.
+            return true;
+        }
     }
 
     private void CopySelectionToClipboard()
@@ -1632,7 +1658,16 @@ public partial class TerminalTabView : UserControl
             data.SetData(DataFormats.Rtf, ColoredClipboardWriter.BuildRtf(styled));
         }
 
-        Clipboard.SetDataObject(data, copy: true);
+        try
+        {
+            Clipboard.SetDataObject(data, copy: true);
+        }
+        catch (System.Runtime.InteropServices.ExternalException ex)
+        {
+            SetStatus($"Copy failed: the clipboard is in use by another program ({ex.Message.Trim()}).");
+            return;
+        }
+
         SetStatus("Copied selection.");
     }
 
