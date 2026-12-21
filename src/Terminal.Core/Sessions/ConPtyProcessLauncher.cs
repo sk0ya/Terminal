@@ -8,6 +8,7 @@ internal sealed class ConPtyProcessLauncher
 {
     private const uint ExtendedStartupInfoPresent = 0x00080000;
     private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const uint CreateSuspended = 0x00000004;
     private const int StartfUseStdHandles = 0x00000100;
     private const int ProcThreadAttributePseudoConsole = 0x00020016;
     private const int JobObjectExtendedLimitInformation = 9;
@@ -33,7 +34,10 @@ internal sealed class ConPtyProcessLauncher
         {
             attributeList = _api.CreateAttributeList(owner.PseudoConsole);
             environmentBlock = AllocateEnvironmentBlock(environmentVariables);
-            uint flags = ExtendedStartupInfoPresent | (environmentBlock != IntPtr.Zero ? CreateUnicodeEnvironment : 0);
+            // 止めたまま作り、自前のジョブへ入れてから動かす。動き出してからジョブへ入れると、その隙に生まれた子は
+            // ジョブの外に出て、タブを閉じても殺されない。
+            uint flags = ExtendedStartupInfoPresent | CreateSuspended
+                | (environmentBlock != IntPtr.Zero ? CreateUnicodeEnvironment : 0);
             ProcessLaunchResult result = _api.CreateProcess(
                 commandLine,
                 workingDirectory,
@@ -44,10 +48,16 @@ internal sealed class ConPtyProcessLauncher
             process = result.Process;
             thread = result.Thread;
 
-            if (!_api.IsProcessInJob(process))
+            try
             {
-                job = _api.CreateKillOnCloseJob();
-                _api.AssignProcessToJob(job, process);
+                job = AssignOwnJob(process);
+                _api.ResumeThread(thread);
+            }
+            catch
+            {
+                // 止めたままのプロセスを残さない（誰も動かさないので、殺さなければいつまでも残る）。
+                _api.TerminateProcess(process, 1);
+                throw;
             }
 
             owner.SetProcess(process, thread);
@@ -75,6 +85,32 @@ internal sealed class ConPtyProcessLauncher
         }
     }
 
+    /// <summary>
+    /// シェルをこのセッションだけの kill-on-close ジョブへ入れる。親（常駐ホストなど）が別のジョブに入っていて、シェルも
+    /// 生まれつきそこに入っていても、自前のジョブを入れ子で作る（Windows 8 以降）。作らないと、タブを閉じたときに殺せるのは
+    /// シェルだけになり、シェルの子（Claude Code など）が親を失ったまま残る。
+    /// 外側のジョブの制限などで入れられないときだけ、元のジョブに任せて続ける（起動は止めない）。
+    /// </summary>
+    private IntPtr AssignOwnJob(IntPtr process)
+    {
+        IntPtr job = _api.CreateKillOnCloseJob();
+        try
+        {
+            _api.AssignProcessToJob(job, process);
+            return job;
+        }
+        catch when (_api.IsProcessInJob(process))
+        {
+            _api.CloseHandle(job);
+            return IntPtr.Zero;
+        }
+        catch
+        {
+            _api.CloseHandle(job);
+            throw;
+        }
+    }
+
     private static IntPtr AllocateEnvironmentBlock(IReadOnlyDictionary<string, string?>? overrides)
     {
         string[] variables = ConPtyProcessEnvironment.Build(overrides);
@@ -93,6 +129,8 @@ internal interface IConPtyProcessApi
     bool IsProcessInJob(IntPtr process);
     IntPtr CreateKillOnCloseJob();
     void AssignProcessToJob(IntPtr job, IntPtr process);
+    void ResumeThread(IntPtr thread);
+    void TerminateProcess(IntPtr process, uint exitCode);
     void DeleteAttributeList(IntPtr attributeList);
     void CloseHandle(IntPtr handle);
 }
@@ -185,6 +223,16 @@ internal sealed class WindowsConPtyProcessApi : IConPtyProcessApi
         }
     }
 
+    public void ResumeThread(IntPtr thread)
+    {
+        if (ResumeThreadNative(thread) == uint.MaxValue)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to resume process.");
+        }
+    }
+
+    public void TerminateProcess(IntPtr process, uint exitCode) => _ = TerminateProcessNative(process, exitCode);
+
     public void DeleteAttributeList(IntPtr list)
     {
         if (list == IntPtr.Zero) return;
@@ -202,6 +250,8 @@ internal sealed class WindowsConPtyProcessApi : IConPtyProcessApi
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JobObjectExtendedLimitInformationState info, uint length);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "ResumeThread")] private static extern uint ResumeThreadNative(IntPtr thread);
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "TerminateProcess")] private static extern bool TerminateProcessNative(IntPtr process, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CloseHandle")] private static extern bool CloseHandleNative(IntPtr handle);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct StartupInfo { public int cb; public string? lpReserved; public string? lpDesktop; public string? lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }

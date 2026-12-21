@@ -55,6 +55,85 @@ public sealed class SessionSmokeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task ConPtySessionDisposeKillsGrandchildThatLeftTheConsole()
+    {
+        // シェルから起動したプログラムが別のコンソールへ出る（Claude Code の子などのように、ConPTY を閉じても
+        // 死なない）。タブを閉じたらそれも終わらないといけない。テストの実行環境が既にジョブの中にいても
+        // （Claude Code・CI から起動したとき）、セッションは自前のジョブを入れ子で持つ。
+        JoinPlainJob();
+        string workingDirectory = CreateTemporaryWorkingDirectory();
+        string pidFile = Path.Combine(workingDirectory, "grandchild.pid");
+        int grandchild = 0;
+        try
+        {
+            var session = new ConPtySession(120, 30, BuildInteractiveCommandLine(), workingDirectory);
+            Assert.True(session.OwnsProcessTree);
+            session.Start();
+            session.Write("start \"\" /MIN powershell -NoProfile -WindowStyle Hidden -Command \"$PID | Set-Content grandchild.pid; Start-Sleep 120\"\r\n");
+            grandchild = await ReadPidAsync(pidFile, TimeSpan.FromSeconds(20));
+            Assert.True(IsProcessRunning(grandchild));
+
+            await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+
+            await WaitForProcessExitAsync(grandchild, TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            if (grandchild != 0 && IsProcessRunning(grandchild))
+            {
+                try { using var leftover = Process.GetProcessById(grandchild); leftover.Kill(); } catch { }
+            }
+            // 終わったばかりのプロセスがまだフォルダーを掴んでいることがある。消せなくても Temp の中なので残してよい。
+            try { Directory.Delete(workingDirectory, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>
+    /// このテストプロセスを制限の無いジョブへ入れる（ジョブから抜けられずに起動した常駐ホストと同じ状況）。テストランナーは
+    /// テストプロセスをジョブの外で起動するので、こうしないと「シェルが生まれつきジョブに入っている」場合を試せない。
+    /// ジョブは何も制限しないので、ほかのテストには影響しない（プロセスの終わりまで入ったまま）。
+    /// </summary>
+    private static void JoinPlainJob()
+    {
+        if (IsProcessInJob(Process.GetCurrentProcess().Handle, IntPtr.Zero, out bool inJob) && inJob)
+        {
+            return;
+        }
+
+        IntPtr job = CreateJobObject(IntPtr.Zero, null);
+        Assert.NotEqual(IntPtr.Zero, job);
+        Assert.True(AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle));
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    private static async Task<int> ReadPidAsync(string path, TimeSpan timeout)
+    {
+        DateTime deadlineUtc = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadlineUtc)
+        {
+            try
+            {
+                if (File.Exists(path) && int.TryParse((await File.ReadAllTextAsync(path)).Trim(), out int pid) && pid > 0)
+                {
+                    return pid;
+                }
+            }
+            catch (IOException)
+            {
+                // 書いている最中。
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"{path} が書かれなかった。");
+    }
+
+    [Fact]
     public async Task ConPtySessionTryForceUnlockStopsNestedBashSession()
     {
         var session = new ConPtySession(120, 30, BuildInteractiveCommandLine());

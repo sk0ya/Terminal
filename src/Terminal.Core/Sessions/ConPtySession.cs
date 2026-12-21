@@ -31,6 +31,13 @@ public sealed class ConPtySession : ITerminalSession
     /// </summary>
     public int ProcessId => _processId;
 
+    /// <summary>
+    /// シェルがこのセッションだけの kill-on-close ジョブに入れたか。true なら、セッションを閉じる・持ち主のプロセスが
+    /// 落ちるとシェルの子孫（シェルから起動したプログラム）まで一緒に終わる。false はシェルだけが終わり、子孫は残りうる
+    /// （外側のジョブの制限で入れられなかったとき）。
+    /// </summary>
+    public bool OwnsProcessTree { get; }
+
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;
 
@@ -72,6 +79,7 @@ public sealed class ConPtySession : ITerminalSession
                 .Create(columns, rows, _handles);
             _processId = new ConPtyProcessLauncher(WindowsConPtyProcessApi.Instance)
                 .Launch(commandLine, _workingDirectory, _environmentVariables, _handles);
+            OwnsProcessTree = _handles.Job != IntPtr.Zero;
             _processLifetime = new ConPtyProcessLifetime(
                 WindowsConPtyProcessLifetimeApi.Instance,
                 _handles.Process,
