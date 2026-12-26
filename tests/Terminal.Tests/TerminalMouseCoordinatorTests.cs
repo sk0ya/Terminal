@@ -67,6 +67,24 @@ public sealed class TerminalMouseCoordinatorTests
         Assert.Equal($"\u001b[<{code};8;9M", Text(_coordinator.ResolveWheel(State(encoding: TerminalMouseEncoding.Sgr), delta, 8, 9, 120)));
     }
 
+    [Theory]
+    [InlineData(-120, 66)]
+    [InlineData(120, 67)]
+    public void HorizontalWheelUsesXtermButtonsSixAndSeven(int delta, int code)
+    {
+        Assert.Equal($"\u001b[<{code};8;9M", Text(_coordinator.ResolveHorizontalWheel(State(encoding: TerminalMouseEncoding.Sgr), delta, 8, 9)));
+        Assert.Equal($"\u001b[<{code + 4};8;9M", Text(_coordinator.ResolveHorizontalWheel(
+            State(encoding: TerminalMouseEncoding.Sgr, modifiers: TerminalMouseModifiers.Shift), delta, 8, 9)));
+    }
+
+    [Fact]
+    public void HorizontalWheelIsIgnoredUnlessTheAppTracksTheMouse()
+    {
+        Assert.False(_coordinator.ResolveHorizontalWheel(State(tracking: TerminalMouseTrackingMode.Off), 120, 1, 1).Handled);
+        Assert.False(_coordinator.ResolveHorizontalWheel(State(supportsInput: false), 120, 1, 1).Handled);
+        Assert.False(_coordinator.ResolveHorizontalWheel(State(), 0, 1, 1).Handled);
+    }
+
     [Fact]
     public void AlternateScrollRequiresModesAndRepeatsCursorSequence()
     {

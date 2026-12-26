@@ -323,6 +323,8 @@ public partial class TerminalTabView : UserControl
         _terminalBuffer.PixelMetricsProvider = MeasurePixelMetrics;
         TerminalOutput.LineTextExpander = ExpandFoldSummaryLine;
         Loaded += OnLoaded;
+        Loaded += AttachHorizontalWheelHook;
+        Unloaded += DetachHorizontalWheelHook;
         IsVisibleChanged += OnIsVisibleChanged;
         // Tunnels before the terminal surface and the input proxy see the key, so the tab's own
         // shortcuts (save transcript, restart, font size, copy command output) win over the shell.

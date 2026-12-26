@@ -107,6 +107,21 @@ internal sealed class TerminalMouseCoordinator
         return new(true, TextPayload: string.Concat(Enumerable.Repeat(sequence, repeats)));
     }
 
+    /// <summary>
+    /// 横のホイール（チルトホイール・タッチパッドの横の動き。Win32 の <c>WM_MOUSEHWHEEL</c>）を、アプリがマウスを報告させているときだけ
+    /// xterm のボタン 6／7（66＝左・67＝右）として送る。iTerm2・kitty・WezTerm と同じ符号で、Claude Code の全画面表示はこれで幅の広い表を横に送る。
+    /// マウスを報告させていなければ扱わない（端末の履歴は折り返しているので横に送るものが無い）。<paramref name="delta"/> は正が右。
+    /// </summary>
+    public TerminalMouseAction ResolveHorizontalWheel(TerminalMouseState state, int delta, int column, int row)
+    {
+        if (delta == 0 || !CanReport(state))
+        {
+            return Unhandled();
+        }
+
+        return Encode(state, delta > 0 ? 67 : 66, column, row, sgrRelease: false);
+    }
+
     private static bool CanReport(TerminalMouseState state) =>
         state.SupportsInput && state.TrackingMode != TerminalMouseTrackingMode.Off;
 
