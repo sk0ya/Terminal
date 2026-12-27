@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+﻿using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -954,5 +955,36 @@ public sealed class TerminalSurfaceControlTests
         thread.Start();
         thread.Join();
         captured?.Throw();
+    }
+
+    /// <summary>
+    /// Every style of the primary font has to come from the file the catalog chose. Italic used to be
+    /// looked up again by name, which lands in the Windows Terminal package and dies with its update.
+    /// </summary>
+    [Fact]
+    public void ItalicAndBoldKeepUsingThePinnedFontFile()
+    {
+        string fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        if (!File.Exists(Path.Combine(fonts, "CascadiaMono.ttf")))
+        {
+            return;
+        }
+
+        RunSta(() =>
+        {
+            var surface = CreateSurface();
+            surface.FontFamily = Terminal.Settings.TerminalFontCatalog.DefaultFontFamily;
+            surface.UpdateSnapshot(new AnsiTerminalBuffer.TerminalRenderSnapshot([CreateDecoratedLine("abc")]));
+            ForceRender(surface);
+
+            var variants = (Dictionary<(GlyphTypeface Resolved, bool Italic, bool Bold), GlyphTypeface?>)
+                typeof(TerminalSurfaceControl)
+                    .GetField("_glyphVariants", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(surface)!;
+
+            Assert.NotEmpty(variants);
+            Assert.All(variants.Values, font =>
+                Assert.StartsWith(fonts, font!.FontUri.LocalPath, StringComparison.OrdinalIgnoreCase));
+        });
     }
 }

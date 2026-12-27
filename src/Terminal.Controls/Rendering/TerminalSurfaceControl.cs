@@ -2490,15 +2490,17 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     private const double LigatureParagraphWidth = 1_000_000.0;
 
-    private static Typeface ResolveTypeface(GlyphTypeface? glyphTypeface, Typeface primaryTypeface, bool italic)
+    private Typeface ResolveTypeface(GlyphTypeface? glyphTypeface, Typeface primaryTypeface, bool italic)
     {
         if (glyphTypeface is null)
         {
             return primaryTypeface;
         }
 
-        primaryTypeface.TryGetGlyphTypeface(out GlyphTypeface? primaryGtf);
-        if (ReferenceEquals(glyphTypeface, primaryGtf))
+        // Compared with the upright primary, which is what the fallback resolver hands out. The italic
+        // typeface has a glyph typeface of its own, and missing the match here would look the primary
+        // font up again by name - undoing TerminalFontCatalog's choice of file.
+        if (ReferenceEquals(glyphTypeface, _primaryGlyphTypeface))
         {
             return primaryTypeface;
         }

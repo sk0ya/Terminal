@@ -86,4 +86,20 @@ public sealed class TerminalTabViewAppearanceApiTests
         });
     }
 
+
+    [Fact]
+    public void FontFamilyNameStaysANameWhenTheFontIsPinnedToAFile()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
+
+            string expected = TerminalFontCatalog.NormalizeFontFamilyName("Cascadia Code");
+            view.SetFontFamily("Consolas");
+            view.SetFontFamily("cascadia code");
+
+            Assert.Equal(expected, view.FontFamilyName);
+            Assert.Equal(expected, view.CreateSettingsSnapshot().FontFamilyName);
+        });
+    }
 }

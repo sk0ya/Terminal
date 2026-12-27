@@ -37,7 +37,10 @@ public partial class TerminalTabView
 
     public TerminalColorTheme ColorTheme => _colorTheme;
 
-    public string FontFamilyName => TerminalOutput.FontFamily.Source;
+    // The name asked for. TerminalOutput.FontFamily.Source may name a font file instead.
+    private string _fontFamilyName = TerminalFontCatalog.DefaultFontFamilyName;
+
+    public string FontFamilyName => _fontFamilyName;
 
     public double TerminalFontSize => TerminalOutput.FontSize;
 
@@ -187,7 +190,7 @@ public partial class TerminalTabView
             SelectedProfileId = _launchState.SelectedProfile.Id,
             CommandLine = _launchState.GetEffectiveCommandLine(TerminalProfileCatalog.BuildDefaultCommandLine()),
             WorkingDirectory = _launchState.GetEffectiveWorkingDirectory(Environment.CurrentDirectory),
-            FontFamilyName = TerminalOutput.FontFamily.Source,
+            FontFamilyName = _fontFamilyName,
             FontSize = TerminalOutput.FontSize,
             CjkAmbiguousWidthIsWide = _terminalBuffer.AmbiguousWidthIsWide,
             EnableFontLigatures = TerminalOutput.FontLigaturesEnabled,
@@ -582,8 +585,9 @@ public partial class TerminalTabView
     private void ApplyTerminalFontFamily(string? fontFamilyName, bool persist = true)
     {
         string normalized = TerminalFontCatalog.NormalizeFontFamilyName(fontFamilyName);
-        if (!string.Equals(TerminalOutput.FontFamily.Source, normalized, StringComparison.Ordinal))
+        if (!string.Equals(_fontFamilyName, normalized, StringComparison.Ordinal))
         {
+            _fontFamilyName = normalized;
             FontFamily fontFamily = TerminalFontCatalog.CreateFontFamily(normalized);
             TerminalOutput.FontFamily = fontFamily;
             TerminalInputProxy.FontFamily = fontFamily;

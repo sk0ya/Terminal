@@ -1,3 +1,4 @@
+using System.IO;
 using Terminal.Settings;
 
 namespace Terminal.Tests;
@@ -38,5 +39,25 @@ public sealed class TerminalFontCatalogTests
             ["Cascadia Mono", "Consolas"]);
 
         Assert.Equal("Cascadia Mono", normalized);
+    }
+
+    [Fact]
+    public void PinnedSourceNamesTheFileInTheWindowsFontsFolder()
+    {
+        string folder = Directory.CreateTempSubdirectory("terminal fonts").FullName;
+        try
+        {
+            Assert.Equal("Cascadia Mono", TerminalFontCatalog.PinnedSource("Cascadia Mono", folder));
+
+            File.WriteAllText(Path.Combine(folder, "CascadiaMono.ttf"), "");
+            Assert.Equal(
+                new Uri(Path.Combine(folder, "CascadiaMono.ttf")).AbsoluteUri + "#Cascadia Mono",
+                TerminalFontCatalog.PinnedSource("Cascadia Mono", folder));
+            Assert.Equal("Consolas", TerminalFontCatalog.PinnedSource("Consolas", folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }
