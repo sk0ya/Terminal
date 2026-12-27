@@ -381,7 +381,8 @@ public sealed class TerminalSessionOrchestratorTests
         var releaseAdmission = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int prepareCount = 0;
         int restartCount = 0;
-        Task<TerminalRecoveryResult> recovery = service.RecoverAsync(
+        // Off the test thread: the callbacks block, and run on the caller when the unlock has already finished.
+        Task<TerminalRecoveryResult> recovery = Task.Run(() => service.RecoverAsync(
             session,
             isAutomatic: false,
             maxAutomaticAttempts: 1,
@@ -391,7 +392,7 @@ public sealed class TerminalSessionOrchestratorTests
             {
                 admissionReached.SetResult();
                 releaseAdmission.Task.GetAwaiter().GetResult();
-            });
+            }));
         await admissionReached.Task;
 
         Assert.True(service.TryBeginClose());
@@ -413,7 +414,8 @@ public sealed class TerminalSessionOrchestratorTests
         var releasePrepare = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var restartEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseRestart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<TerminalRecoveryResult> recovery = service.RecoverAsync(
+        // Off the test thread: the callbacks block, and run on the caller when the unlock has already finished.
+        Task<TerminalRecoveryResult> recovery = Task.Run(() => service.RecoverAsync(
             session,
             isAutomatic: false,
             maxAutomaticAttempts: 1,
@@ -426,7 +428,7 @@ public sealed class TerminalSessionOrchestratorTests
             {
                 restartEntered.SetResult();
                 return releaseRestart.Task;
-            });
+            }));
         await prepareEntered.Task;
         var closeAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<bool> close = Task.Run(() =>
