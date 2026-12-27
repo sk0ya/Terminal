@@ -24,7 +24,7 @@ internal sealed partial class AnsiTerminalBuffer
 {
     internal const string ReplayImagePrefix = "img;";
 
-    private static void AppendReplayImage(StringBuilder output, TerminalImage image)
+    private static void AppendReplayImage(StringBuilder output, TerminalImage image, string prefix = ReplayImagePrefix)
     {
         if (image.Data.Length == 0)
         {
@@ -56,7 +56,7 @@ internal sealed partial class AnsiTerminalBuffer
         if (image.ScaledWidthCells is double scaledWidth) fields.Add("sw=" + scaledWidth.ToString("R", CultureInfo.InvariantCulture));
         if (image.ScaledHeightCells is double scaledHeight) fields.Add("sh=" + scaledHeight.ToString("R", CultureInfo.InvariantCulture));
 
-        output.Append("\u001b]").Append(ReplayOscCommand).Append(';').Append(ReplayImagePrefix)
+        output.Append("\u001b]").Append(ReplayOscCommand).Append(';').Append(prefix)
             .Append(string.Join(',', fields)).Append(';').Append(payload).Append('\u0007');
 
         static string Int(int value) => value.ToString(CultureInfo.InvariantCulture);

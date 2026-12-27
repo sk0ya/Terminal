@@ -161,6 +161,10 @@ internal readonly record struct TerminalCell
     /// <summary>Null, empty or a single space (any style): nothing of its own to show.</summary>
     internal bool HasBlankText => TerminalCellText.IsBlank(_text);
 
+    /// <summary>画像の目印（<see cref="KittyPlaceholder"/>）のマス。文字としては見せず、写しにも空白で出す。</summary>
+    internal bool IsImagePlaceholder =>
+        TerminalCellText.IsCluster(_text) && KittyPlaceholder.IsPlaceholder(TerminalCellText.Get(_text));
+
     public static TerminalCell CreateBlank(TerminalStyle style) =>
         new(" ", style, Hyperlink: null, IsContinuation: false, Width: 1);
 }

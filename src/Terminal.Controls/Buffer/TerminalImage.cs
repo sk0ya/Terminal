@@ -42,7 +42,18 @@ internal sealed record TerminalImage(
 
     /// <summary>Which sequence carried it: <c>sixel</c>, <c>iterm2</c> or <c>kitty</c>.</summary>
     public string Protocol { get; init; } = "";
+
+    /// <summary>
+    /// Set only in render snapshots, for Kitty Unicode placeholders: this entry shows one part of the
+    /// picture, <see cref="WidthCells"/> cells wide and one row high, at <see cref="Column"/>.
+    /// </summary>
+    public TerminalImageTile? Tile { get; init; }
 }
+
+/// <summary>The part of a picture a placeholder run shows: the picture is fitted into
+/// <paramref name="Columns"/>×<paramref name="Rows"/> cells and the run starts at
+/// (<paramref name="Column"/>, <paramref name="Row"/>) of that box.</summary>
+internal readonly record struct TerminalImageTile(int Column, int Row, int Columns, int Rows);
 
 internal static class TerminalImageData
 {

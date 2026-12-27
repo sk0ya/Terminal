@@ -6,8 +6,8 @@
 
 - **iTerm2 インライン画像** — 対応済み・実機で描画確認。PNG/JPEG の `OSC 1337;File=...` をセル位置へ描画する
 - **Sixel グラフィクスの描画** — 対応済み。**同梱 ConPTY（`conpty.dll` + `OpenConsole.exe`）では通る**（下記）。ConPTY と同じだけカーソルを進める。inbox の ConPTY では破棄される
-- **Kitty Graphics Protocol** — 対応済み。同梱 ConPTY では通る。inbox では破棄される
-- **画像の常駐セッション越しの復元** — 対応済み。VT スナップショットが画面・スクロールバックの画像を再生専用の `OSC 7770;img;…` で運び、元の行・桁に戻す（Sixel の生の画素は Deflate、カーソルは動かさない）。Kitty の `a=p` 用に預かっているだけの画像（未配置）は運ばない
+- **Kitty Graphics Protocol** — 対応済み。Unicode placeholder（`U=1`）にも対応（Claude Code の画像の縮小表示がこれを使う）。同梱 ConPTY では通る。inbox では破棄される
+- **画像の常駐セッション越しの復元** — 対応済み。VT スナップショットが画面・スクロールバックの画像を再生専用の `OSC 7770;img;…` で運び、元の行・桁に戻す（Sixel の生の画素は Deflate、カーソルは動かさない）。Kitty の仮想配置の画像は `OSC 7770;kimg;…` で先頭に置く。仮想配置に使われたことのない、`a=p` 用に預かっているだけの画像（未配置）は運ばない
 
 ### 中優先度
 
@@ -116,5 +116,6 @@ CSI ?25h  CSI ?2026l
   - 帰結として `imgcat` のようにテキストが流れる用途では、後続のプロンプトが画像の行へ重なって描かれる。ConPTY をパススルーモードで動かせるようになるまでは解消できない。
   - 同じ理由で、各プロトコルのカーソル移動抑制指定（iTerm2 の `doNotMoveCursor`、Kitty の `C=1`）は常時有効と同じ扱いになる。
 - ホストへは `TerminalTabView.InlineImageReceived` で画像を渡す（符号化済みの PNG/JPEG。Sixel・Kitty の生の画素は PNG にする）。画面の再生では発火しない。
+- **Kitty の Unicode placeholder**（`KittyPlaceholder` / `AnsiTerminalBuffer.KittyPlaceholders.cs`）：`U=1` の画像は届いた場所に描かず預かり、目印（U+10EEEE）のマスは文字のまま残す。描画用のスナップショットを作るときに「画像のこの行・この桁」へ直すので、スクロール・描き直し・折り返し・復元はマスに付いていく。写しや検索には空白で出す。`a=d` の小文字は配置だけ消して中身は残す（Claude Code は後で `a=p` で置き直す）。
 - 消去との関係：`ED 0/1/2/3` は消した行の画像も削除する。`EL` は削除しない（画像はプロンプト行にアンカーされるため、プロンプト再描画のたびに消えてしまう）。
-- Kitty の高度なアニメーション、Unicode placeholder による配置、`a=d` の一部サブモード、iTerm2 のファイル参照形式は未対応。`inline=1` のない `OSC 1337;File=` はファイル転送なので描画しない。壊れた画像データは画面を壊さず無視する。
+- Kitty の高度なアニメーション、`a=d` の一部サブモード、iTerm2 のファイル参照形式は未対応。`inline=1` のない `OSC 1337;File=` はファイル転送なので描画しない。壊れた画像データは画面を壊さず無視する。

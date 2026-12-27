@@ -97,6 +97,9 @@ internal static class TerminalCellText
         return id == EmptyId ? string.Empty : null!;
     }
 
+    /// <summary>2 文字以上のクラスター（1 文字のマスを文字列を引かずにふるい落とす）。</summary>
+    public static bool IsCluster(int id) => id >= ClusterBase;
+
     /// <summary>Null, empty or a single space: the cell shows nothing of its own.</summary>
     public static bool IsBlank(int id) => id is NullId or EmptyId or SpaceId;
 }

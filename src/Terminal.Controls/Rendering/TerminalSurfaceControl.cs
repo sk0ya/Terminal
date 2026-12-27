@@ -2327,6 +2327,12 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return false;
         }
 
+        if (image.Tile is { } tile)
+        {
+            command = CreateTileCommand(image, tile, bitmap);
+            return true;
+        }
+
         double width = image.WidthCells is int widthCells
             ? widthCells * _cellSize.Width
             : image.WidthPixels is int widthPixels
@@ -2356,6 +2362,26 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             bitmap,
             new Rect(image.Column * _cellSize.Width, 0, Math.Max(1, width), Math.Max(1, height)));
         return true;
+    }
+
+    // Kitty placeholders: the picture is fitted into the placement's box with its aspect ratio kept and
+    // centred, and each run of placeholder cells is a window onto that box.
+    private ImageCommand CreateTileCommand(TerminalImage image, TerminalImageTile tile, BitmapSource bitmap)
+    {
+        double boxWidth = tile.Columns * _cellSize.Width;
+        double boxHeight = tile.Rows * _cellSize.Height;
+        double scale = Math.Min(boxWidth / Math.Max(1, bitmap.PixelWidth), boxHeight / Math.Max(1, bitmap.PixelHeight));
+        double width = bitmap.PixelWidth * scale;
+        double height = bitmap.PixelHeight * scale;
+        double x = image.Column * _cellSize.Width;
+        return new ImageCommand(
+            bitmap,
+            new Rect(
+                x - (tile.Column * _cellSize.Width) + ((boxWidth - width) / 2),
+                (boxHeight - height) / 2 - (tile.Row * _cellSize.Height),
+                width,
+                height),
+            new Rect(x, 0, (image.WidthCells ?? 1) * _cellSize.Width, _cellSize.Height));
     }
 
     private BitmapSource? GetBitmap(TerminalImage image)
@@ -2953,14 +2979,28 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         public void Dispose() => line.Dispose();
     }
 
-    private sealed class ImageCommand(BitmapSource image, Rect rect) : IDrawCommand
+    private sealed class ImageCommand(BitmapSource image, Rect rect, Rect? clip = null) : IDrawCommand
     {
         public bool Blink => false;
 
-        public Rect Rect => rect;
+        /// <summary>The area painted, relative to the anchor line.</summary>
+        public Rect Rect => clip ?? rect;
 
         public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
-            => drawingContext.DrawImage(image, new Rect(rect.X + offsetX, rect.Y + offsetY, rect.Width, rect.Height));
+        {
+            var target = new Rect(rect.X + offsetX, rect.Y + offsetY, rect.Width, rect.Height);
+            if (clip is not { } area)
+            {
+                drawingContext.DrawImage(image, target);
+                return;
+            }
+
+            var window = new RectangleGeometry(new Rect(area.X + offsetX, area.Y + offsetY, area.Width, area.Height));
+            window.Freeze();
+            drawingContext.PushClip(window);
+            drawingContext.DrawImage(image, target);
+            drawingContext.Pop();
+        }
     }
 
     // Feeds a single styled run to TextFormatter.FormatLine, followed by an end-of-paragraph marker.

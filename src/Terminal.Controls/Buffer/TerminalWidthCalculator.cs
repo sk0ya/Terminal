@@ -13,5 +13,6 @@ internal static class TerminalWidthCalculator
         UnicodeWidth.GetWidth(rune, ambiguousAsWide);
 
     public static int EstimateGraphemeWidth(ReadOnlySpan<char> element, bool ambiguousAsWide)
-        => UnicodeWidth.GetGraphemeWidth(element, ambiguousAsWide);
+        // 画像の目印は私用領域の文字なので「曖昧な幅は全角」の設定では 2 桁に数えられるが、1 マスに 1 つと決まっている。
+        => KittyPlaceholder.IsPlaceholder(element) ? 1 : UnicodeWidth.GetGraphemeWidth(element, ambiguousAsWide);
 }

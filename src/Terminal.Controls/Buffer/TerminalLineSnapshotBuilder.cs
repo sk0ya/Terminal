@@ -15,7 +15,7 @@ internal static class TerminalLineSnapshotBuilder
         {
             if (!cell.IsContinuation)
             {
-                builder.Append(cell.Text);
+                builder.Append(cell.IsImagePlaceholder ? " " : cell.Text);
             }
         }
 
@@ -29,7 +29,8 @@ internal static class TerminalLineSnapshotBuilder
         bool screenReverse,
         Color defaultForeground,
         Color defaultBackground,
-        Color cursorAccent)
+        Color cursorAccent,
+        Func<KittyPlaceholder.Position, TerminalImage?>? resolvePlaceholder = null)
     {
         int visibleLength = FindVisibleLength(line, cursorColumn);
         if (visibleLength == 0)
@@ -48,6 +49,8 @@ internal static class TerminalLineSnapshotBuilder
         segments.Clear();
         ResolvedStyle? currentStyle = null;
         int currentSegmentCellLength = 0;
+        List<TerminalImage>? tiles = null;
+        KittyPlaceholder.Position? left = null;
         for (int column = 0; column < visibleLength; column++)
         {
             TerminalCell cell = line.Cells[column];
@@ -71,7 +74,23 @@ internal static class TerminalLineSnapshotBuilder
                 currentStyle = style;
             }
 
-            text.Append(cell.Text);
+            if (cell.IsImagePlaceholder)
+            {
+                KittyPlaceholder.Position position = KittyPlaceholder.Read(cell.Text, cell.Style, left);
+                left = position;
+                if (resolvePlaceholder?.Invoke(position) is { } image)
+                {
+                    AddTile(tiles ??= [], image with { Column = column });
+                }
+
+                text.Append(' ');
+            }
+            else
+            {
+                left = null;
+                text.Append(cell.Text);
+            }
+
             currentSegmentCellLength += Math.Max(1, cell.Width);
         }
 
@@ -80,7 +99,23 @@ internal static class TerminalLineSnapshotBuilder
             visibleLength,
             segments.ToArray(),
             line.LineSize,
-            line.Images.ToArray());
+            tiles is null ? line.Images.ToArray() : [.. line.Images, .. tiles]);
+    }
+
+    /// <summary>左の目印の続きなら 1 枚の横長の切れ端にまとめる（マスごとに描かない）。</summary>
+    private static void AddTile(List<TerminalImage> tiles, TerminalImage image)
+    {
+        if (tiles.Count > 0 && tiles[^1] is { Tile: { } last, WidthCells: { } width } previous &&
+            image.Tile is { } tile &&
+            ReferenceEquals(previous.Data, image.Data) &&
+            previous.Column + width == image.Column &&
+            last with { Column = last.Column + width } == tile)
+        {
+            tiles[^1] = previous with { WidthCells = width + 1 };
+            return;
+        }
+
+        tiles.Add(image);
     }
 
     internal static int FindVisibleLength(TerminalLine line, int cursorColumn)

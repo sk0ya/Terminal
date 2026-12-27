@@ -51,12 +51,24 @@ internal sealed class ConPtyIoPump : IAsyncDisposable
     private void ReadLoop(Action<string> outputReceived)
     {
         char[] buffer = new char[4096];
+        // A read can stop between the halves of a surrogate pair. Whoever encodes the chunk next (the
+        // resident host sends it over a pipe) would turn each half into U+FFFD, so the first half is
+        // kept back and leads the next chunk.
+        int held = 0;
         while (!_cancellation.IsCancellationRequested)
         {
             int read;
-            try { read = _reader.Read(buffer, 0, buffer.Length); } catch { return; }
-            if (read == 0) return;
-            outputReceived(new string(buffer, 0, read));
+            try { read = _reader.Read(buffer, held, buffer.Length - held); } catch { return; }
+            if (read == 0)
+            {
+                if (held > 0) outputReceived(new string(buffer, 0, held));
+                return;
+            }
+
+            int length = held + read;
+            held = char.IsHighSurrogate(buffer[length - 1]) ? 1 : 0;
+            if (length > held) outputReceived(new string(buffer, 0, length - held));
+            if (held > 0) buffer[0] = buffer[length - 1];
         }
     }
 

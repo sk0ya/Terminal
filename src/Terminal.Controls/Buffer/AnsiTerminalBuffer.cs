@@ -667,9 +667,26 @@ internal sealed partial class AnsiTerminalBuffer
     }
 
 
+    private char? _heldHighSurrogate;
+
     public bool Process(string text)
     {
         _synchronizedUpdateEndedDuringProcess = false;
+        // The output is cut into chunks wherever the pipe or the batch size happens to cut it, which can
+        // be between the two halves of a surrogate pair. Each half alone reads as U+FFFD (two cells
+        // instead of one), so the first half waits for the next chunk.
+        if (_heldHighSurrogate is char held && text.Length > 0)
+        {
+            _heldHighSurrogate = null;
+            text = held + text;
+        }
+
+        if (text.Length > 0 && char.IsHighSurrogate(text[^1]))
+        {
+            _heldHighSurrogate = text[^1];
+            text = text[..^1];
+        }
+
         for (int index = 0; index < text.Length;)
         {
             // Bulk fast path: when the parser is in its default state and nothing about the
@@ -1354,10 +1371,7 @@ internal sealed partial class AnsiTerminalBuffer
         _clearedScreenScrollbackAppended = 0;
         _clearedScreenScrollbackCount = 0;
         _screenStore.ResetAlternateState();
-        _kittyImages.Clear();
-        _kittyImageOrder.Clear();
-        _kittyImageBytes = 0;
-        _kittyTransfer = null;
+        ResetKittyImages();
         _cursorRow = 0;
         _cursorColumn = 0;
         _wrapPending = false;
@@ -2094,6 +2108,12 @@ internal sealed partial class AnsiTerminalBuffer
             if (equals > 0) parameters[item[0]] = item[(equals + 1)..];
         }
 
+        // A delete aborts an unfinished upload instead of being read as its next chunk.
+        if (parameters.GetValueOrDefault('a') == "d")
+        {
+            _kittyTransfer = null;
+        }
+
         bool more = TryGetNonNegativeInt(parameters, 'm') == 1;
 
         // Kitty sends the control keys on the first chunk only; every continuation chunk carries
@@ -2124,7 +2144,10 @@ internal sealed partial class AnsiTerminalBuffer
         if (more) return;
         _kittyTransfer = null;
 
-        int imageId = TryGetNonNegativeInt(parameters, 'i') ?? 0;
+        int imageId = ParseKittyId(parameters, 'i');
+        int placementId = ParseKittyId(parameters, 'p');
+        // U=1 creates a virtual placement: nothing is drawn here, only where placeholder cells say so.
+        bool isVirtual = TryGetNonNegativeInt(parameters, 'U') == 1;
         int? widthCells = ParseKittyDimension(parameters, 'c');
         int? heightCells = ParseKittyDimension(parameters, 'r');
         char action = parameters.TryGetValue('a', out string? actionValue) && actionValue.Length > 0
@@ -2137,6 +2160,12 @@ internal sealed partial class AnsiTerminalBuffer
 
         if (action == 'p')
         {
+            if (isVirtual)
+            {
+                PlaceVirtualKittyImage(imageId, placementId, widthCells, heightCells);
+                return;
+            }
+
             if (_kittyImages.TryGetValue(imageId, out TerminalImage? stored))
             {
                 AddImage(stored with
@@ -2191,55 +2220,58 @@ internal sealed partial class AnsiTerminalBuffer
             imageData, dataKind, mimeType, pixelWidth, pixelHeight, _cursorColumn,
             widthCells, heightCells, null, null, true) { Protocol = "kitty" };
         StoreKittyImage(imageId, image);
-        if (action == 'T') AddImage(image);
+        if (action != 'T') return;
+        if (isVirtual) PlaceVirtualKittyImage(imageId, placementId, widthCells, heightCells);
+        else AddImage(image);
     }
 
     private void StoreKittyImage(int imageId, TerminalImage image)
     {
-        if (_kittyImages.Remove(imageId, out TerminalImage? replaced))
-        {
-            _kittyImageOrder.Remove(imageId);
-            _kittyImageBytes -= replaced.Data.Length;
-        }
+        // Retransmitting an id replaces the picture and drops its old virtual placements.
+        ForgetKittyImage(imageId);
 
         _kittyImages[imageId] = image;
         _kittyImageOrder.Add(imageId);
         _kittyImageBytes += image.Data.Length;
         while (_kittyImageBytes > MaxStoredKittyImageBytes && _kittyImageOrder.Count > 1)
         {
-            int oldest = _kittyImageOrder[0];
-            _kittyImageOrder.RemoveAt(0);
-            if (_kittyImages.Remove(oldest, out TerminalImage? evicted))
-            {
-                _kittyImageBytes -= evicted.Data.Length;
-            }
+            ForgetKittyImage(_kittyImageOrder[0]);
         }
     }
 
     private void DeleteKittyImages(Dictionary<char, string> parameters, int imageId)
     {
         char target = parameters.TryGetValue('d', out string? mode) && mode.Length > 0 ? mode[0] : 'a';
-        // Uppercase forms additionally free the stored data; we never keep placements separately
-        // from their transmission, so both cases drop the image itself.
+        // Lowercase forms remove what is shown but keep the data, so a later a=p can place it again
+        // (Claude Code does this); uppercase forms free the data as well.
         if (char.ToLowerInvariant(target) == 'i')
         {
-            if (_kittyImages.Remove(imageId, out TerminalImage? removed))
+            if (_kittyImages.TryGetValue(imageId, out TerminalImage? removed))
             {
-                _kittyImageOrder.Remove(imageId);
-                _kittyImageBytes -= removed.Data.Length;
+                _screenStore.RemoveImages(image => image.Data == removed.Data);
             }
 
-            _screenStore.RemoveImages(image => ReferenceEquals(image, removed) ||
-                (removed is not null && image.Data == removed.Data));
+            RemoveVirtualKittyPlacements(imageId, ParseKittyId(parameters, 'p'));
+            if (target == 'I' && !_kittyVirtualPlacements.ContainsKey(imageId))
+            {
+                ForgetKittyImage(imageId);
+            }
+
             InvalidateScreenRenderCache();
             return;
         }
 
         if (char.ToLowerInvariant(target) == 'a')
         {
-            _kittyImages.Clear();
-            _kittyImageOrder.Clear();
-            _kittyImageBytes = 0;
+            // Virtual placements have no position on the screen, so "all visible" never means them.
+            if (target == 'A')
+            {
+                foreach (int id in _kittyImageOrder.Where(id => !_kittyVirtualPlacements.ContainsKey(id)).ToArray())
+                {
+                    ForgetKittyImage(id);
+                }
+            }
+
             _screenStore.ClearImages();
             InvalidateScreenRenderCache();
         }
@@ -4851,8 +4883,11 @@ internal sealed partial class AnsiTerminalBuffer
             _screenReverse,
             _defaultForeground,
             _defaultBackground,
-            _cursorAccent);
+            _cursorAccent,
+            _resolvePlaceholder ??= ResolvePlaceholder);
     }
+
+    private Func<KittyPlaceholder.Position, TerminalImage?>? _resolvePlaceholder;
 
 
 

@@ -58,6 +58,16 @@ internal sealed partial class AnsiTerminalBuffer
 
     private void DispatchReplayOsc(string value)
     {
+        if (value.StartsWith(ReplayVirtualImagePrefix, StringComparison.Ordinal))
+        {
+            if (IsReplaying)
+            {
+                RestoreReplayVirtualImage(value[ReplayVirtualImagePrefix.Length..]);
+            }
+
+            return;
+        }
+
         if (value.StartsWith(ReplayImagePrefix, StringComparison.Ordinal))
         {
             // 画像も再生の中だけ（外で同じ並びが流れても、ただの印字として捨てる）。
@@ -115,6 +125,7 @@ internal sealed partial class AnsiTerminalBuffer
         var writer = new SnapshotWriter(_ansiPalette);
         StringBuilder output = writer.Output;
         output.Append(ReplayBeginSequence);
+        AppendReplayVirtualImages(output);
 
         bool realAlternateScreen = _primaryScreenBackup is not null && !_syntheticAlternateScreenActive;
         IReadOnlyList<TerminalLine> primaryScreen = realAlternateScreen
