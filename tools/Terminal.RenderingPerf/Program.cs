@@ -5,12 +5,19 @@ using System.Windows.Media;
 using Terminal.Buffer;
 using Terminal.Rendering;
 
+if (args.Contains("surface"))
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    SurfaceBenchmark.Run();
+    return;
+}
+
 const int lineCount = 100_000;
 const int iterations = 500;
 var segment = new AnsiTerminalBuffer.TerminalRenderSegmentSnapshot(
     "0123456789", 10, Colors.White, Colors.Black, false, false,
     UnderlineStyle.None, null, false, false, null, false);
-var line = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(-1, 10, [segment]);
+var line = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(10, [segment]);
 var lines = Enumerable.Repeat(line, lineCount).ToArray();
 using var cache = new TerminalLineRenderCache<ProbeDrawable>();
 cache.SetSnapshot(lines, ambiguousAsWide: false);

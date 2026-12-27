@@ -23,6 +23,7 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
 
     private readonly Dictionary<int, Entry> _cache = [];
     private readonly List<int> _evictionScratch = [];
+    private readonly Dictionary<int, List<Entry>> _movedScratch = [];
     private AnsiTerminalBuffer.TerminalRenderLineSnapshot[] _snapshot = [];
     private bool _ambiguousAsWide;
     private bool _disposed;
@@ -74,15 +75,23 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         }
 
         _evictionScratch.Clear();
-        foreach (int index in _cache.Keys)
+        int firstCached = int.MaxValue;
+        int lastCached = -1;
+        foreach ((int index, Entry entry) in _cache)
         {
-            if (index >= lines.Length || !lines[index].ContentEquals(_cache[index].Snapshot))
+            firstCached = Math.Min(firstCached, index);
+            lastCached = Math.Max(lastCached, index);
+            if (index >= lines.Length || !lines[index].ContentEquals(entry.Snapshot))
             {
                 _evictionScratch.Add(index);
             }
         }
 
-        EvictMarkedEntries();
+        if (_evictionScratch.Count > 0)
+        {
+            RehomeMovedEntries(lines, firstCached, Math.Min(lastCached, lines.Length - 1));
+        }
+
         return maxCellLength;
     }
 
@@ -136,6 +145,64 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         }
 
         return entry;
+    }
+
+    /// <summary>
+    /// Lines that no longer match their index have usually moved, not changed: a full scrollback
+    /// drops its oldest row for every new one, and a full-screen program scrolls by repainting.
+    /// Entries are position-independent, so each one follows its content to the index it moved to
+    /// (within the span that was cached); only the ones whose content is gone are disposed.
+    /// </summary>
+    private void RehomeMovedEntries(
+        AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines,
+        int firstIndex,
+        int lastIndex)
+    {
+        foreach (int index in _evictionScratch)
+        {
+            if (_cache.Remove(index, out Entry? entry))
+            {
+                int hash = entry.Snapshot.GetContentHash();
+                if (!_movedScratch.TryGetValue(hash, out List<Entry>? candidates))
+                {
+                    _movedScratch[hash] = candidates = [];
+                }
+
+                candidates.Add(entry);
+            }
+        }
+
+        _evictionScratch.Clear();
+        for (int index = firstIndex; index <= lastIndex && _movedScratch.Count > 0; index++)
+        {
+            if (_cache.ContainsKey(index))
+            {
+                continue;
+            }
+
+            int hash = lines[index].GetContentHash();
+            if (!_movedScratch.TryGetValue(hash, out List<Entry>? candidates))
+            {
+                continue;
+            }
+
+            int match = candidates.FindIndex(entry => lines[index].ContentEquals(entry.Snapshot));
+            if (match < 0)
+            {
+                continue;
+            }
+
+            _cache[index] = candidates[match];
+            candidates.RemoveAt(match);
+            if (candidates.Count == 0)
+            {
+                _movedScratch.Remove(hash);
+            }
+        }
+
+        List<TDrawable> evicted = DetachDrawables(_movedScratch.Values.SelectMany(static entries => entries));
+        _movedScratch.Clear();
+        DisposableResourceOwner.DisposeAllBestEffort(evicted);
     }
 
     private void EvictMarkedEntries()

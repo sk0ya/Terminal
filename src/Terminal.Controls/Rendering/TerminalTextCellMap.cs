@@ -30,9 +30,22 @@ internal sealed class TerminalTextCellMap
             return new TerminalTextCellMap(text, targetCellLength, []);
         }
 
-        int[] starts = StringInfo.ParseCombiningCharacters(text);
-        var entries = new Entry[starts.Length];
+        Entry[] entries;
         int totalCells = 0;
+        if (IsPrintableAscii(text))
+        {
+            entries = new Entry[text.Length];
+            for (int index = 0; index < entries.Length; index++)
+            {
+                entries[index] = new Entry(index, 1, index, 1);
+            }
+
+            totalCells = entries.Length;
+            return Fit();
+        }
+
+        int[] starts = StringInfo.ParseCombiningCharacters(text);
+        entries = new Entry[starts.Length];
         for (int index = 0; index < starts.Length; index++)
         {
             int start = starts[index];
@@ -44,17 +57,28 @@ internal sealed class TerminalTextCellMap
             totalCells += cellLength;
         }
 
-        if (totalCells != targetCellLength)
-        {
-            Entry last = entries[^1];
-            entries[^1] = last with
-            {
-                CellLength = Math.Max(1, last.CellLength + (targetCellLength - totalCells))
-            };
-        }
+        return Fit();
 
-        return new TerminalTextCellMap(text, targetCellLength, entries);
+        TerminalTextCellMap Fit()
+        {
+            if (totalCells != targetCellLength)
+            {
+                Entry last = entries[^1];
+                entries[^1] = last with
+                {
+                    CellLength = Math.Max(1, last.CellLength + (targetCellLength - totalCells))
+                };
+            }
+
+            return new TerminalTextCellMap(text, targetCellLength, entries);
+        }
     }
+
+    /// <summary>
+    /// True when every UTF-16 unit is a grapheme of its own that takes exactly one cell, so the
+    /// grapheme segmentation and the width table have nothing to add.
+    /// </summary>
+    internal static bool IsPrintableAscii(string text) => !text.AsSpan().ContainsAnyExceptInRange(' ', '~');
 
     public static TerminalTextCellMap Create(
         IEnumerable<(string Text, int CellLength)> segments,
@@ -70,11 +94,15 @@ internal sealed class TerminalTextCellMap
         {
             TerminalTextCellMap segment = Create(segmentText, segmentCellLength, ambiguousAsWide);
             text.Append(segmentText);
-            entries.AddRange(segment._entries.Select(entry => new Entry(
-                entry.TextIndex + textOffset,
-                entry.TextLength,
-                entry.StartCell + cellOffset,
-                entry.CellLength)));
+            foreach (Entry entry in segment._entries)
+            {
+                entries.Add(new Entry(
+                    entry.TextIndex + textOffset,
+                    entry.TextLength,
+                    entry.StartCell + cellOffset,
+                    entry.CellLength));
+            }
+
             textOffset += segmentText.Length;
             cellOffset += segmentCellLength;
         }

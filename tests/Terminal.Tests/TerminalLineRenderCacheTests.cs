@@ -62,6 +62,41 @@ public sealed class TerminalLineRenderCacheTests
     }
 
     [Fact]
+    public void ScrolledLinesKeepTheirDrawablesAtTheirNewIndices()
+    {
+        using var cache = CacheWith(Line("a"), Line("b"), Line("b"), Line("c"));
+        FakeDrawable[] old = Enumerable.Range(0, 4)
+            .Select(index => cache.GetDrawable(index, _ => new FakeDrawable()))
+            .ToArray();
+
+        cache.SetSnapshot([Line("b"), Line("b"), Line("c"), Line("new")], ambiguousAsWide: false);
+
+        FakeDrawable[] now = Enumerable.Range(0, 4)
+            .Select(index => cache.GetDrawable(index, _ => new FakeDrawable()))
+            .ToArray();
+        // 同じ中身の行が並んでいても、描画物は 1 行に 1 つ（二重に片付けない）。
+        Assert.Equal(4, now.Distinct().Count());
+        Assert.Equal(old[1..].ToHashSet(), now[..3].ToHashSet());
+        Assert.Same(old[3], now[2]);
+        Assert.Equal("c", cache[2].Text);
+        Assert.Equal([1, 0, 0, 0], old.Select(static item => item.DisposeCount).ToArray());
+    }
+
+    [Fact]
+    public void MovedLineWithSameTextButOtherColorIsRebuilt()
+    {
+        AnsiTerminalBuffer.TerminalRenderLineSnapshot red = Line("same");
+        red = red with { Segments = [red.Segments[0] with { Foreground = Colors.Red }] };
+        using var cache = CacheWith(Line("top"), red);
+        FakeDrawable old = cache.GetDrawable(1, _ => new FakeDrawable());
+
+        cache.SetSnapshot([Line("same"), Line("bottom")], ambiguousAsWide: false);
+
+        Assert.Equal(1, old.DisposeCount);
+        Assert.NotSame(old, cache.GetDrawable(0, _ => new FakeDrawable()));
+    }
+
+    [Fact]
     public void SnapshotUpdateDetectsChangedCachedLineWhenArrayIsReused()
     {
         AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines = [Line("old")];

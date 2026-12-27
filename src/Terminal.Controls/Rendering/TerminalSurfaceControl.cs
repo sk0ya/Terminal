@@ -66,6 +66,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // fallback resolver hands back. Building a Typeface and pulling its GlyphTypeface is far too
     // costly to repeat per character.
     private readonly Dictionary<(GlyphTypeface Resolved, bool Italic, bool Bold), GlyphTypeface?> _glyphVariants = [];
+    // Which font draws a scalar and how wide, per style. Asking the font again for every character
+    // of every shaped line was most of the cost of a line. Font is null when no font has it.
+    private readonly Dictionary<(int Codepoint, bool Italic, bool Bold), (GlyphTypeface? Font, ushort Glyph, double Width)> _gridGlyphs = [];
     private Size _cellSize = new(8, 16);
     private double _pixelsPerDip = 1.0;
     private bool _metricsDirty = true;
@@ -1580,14 +1583,24 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     private void DrawLineBackgrounds(DrawingContext drawingContext, TerminalLineLayout line, double top, double contentLeft)
     {
+        // The surface has just been filled with its own background, which most cells share.
+        Color? painted = (Background ?? DefaultBackgroundBrush) is SolidColorBrush { Opacity: 1.0, Color.A: 0xFF } solid
+            ? solid.Color
+            : null;
         foreach (TerminalLineSegmentLayout segment in line.Segments)
         {
+            Color color = ResolveBackgroundColor(segment.Snapshot.Background);
+            if (color == painted)
+            {
+                continue;
+            }
+
             Rect rect = new(
                 contentLeft + (segment.StartCell * _cellSize.Width),
                 top,
                 Math.Max(0, segment.Snapshot.CellLength * _cellSize.Width),
                 _cellSize.Height);
-            drawingContext.DrawRectangle(GetBrush(ResolveBackgroundColor(segment.Snapshot.Background)), null, rect);
+            drawingContext.DrawRectangle(GetBrush(color), null, rect);
         }
     }
 
@@ -1901,7 +1914,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         bool ambiguousAsWide = _ambiguousAsWide;
         bool italic = snapshot.Italic;
         bool bold = snapshot.Bold;
-        int[] starts = StringInfo.ParseCombiningCharacters(segText);
+        bool ascii = TerminalTextCellMap.IsPrintableAscii(segText);
+        int[] starts = ascii
+            ? GetSequentialStarts(segText.Length)
+            : StringInfo.ParseCombiningCharacters(segText);
         var glyphIndices = new List<ushort>();
         var advances = new List<double>();
         var offsets = new List<Point>();
@@ -1915,8 +1931,8 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         {
             int elemStart = starts[i];
             int elemEnd = i + 1 < starts.Length ? starts[i + 1] : segText.Length;
-            string elem = segText[elemStart..elemEnd];
-            int cellSpan = EstimateTextElementCellWidth(elem, ambiguousAsWide);
+            ReadOnlySpan<char> elem = segText.AsSpan(elemStart, elemEnd - elemStart);
+            int cellSpan = ascii ? 1 : TerminalWidthCalculator.EstimateGraphemeWidth(elem, ambiguousAsWide);
             double advance = cellSpan * cellWidth;
 
             if (TryResolveGridGlyph(elem, primaryTypeface, italic, bold, fallback,
@@ -1926,8 +1942,12 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
                 // follow it - they have nothing to hide, and terminal UIs put a space after a
                 // leading symbol almost as a rule. Only what still does not fit is shrunk, and
                 // either way the advance stays one cell so nothing downstream moves.
-                double room = cellSpan + CountFollowingBlankCells(segText, starts, i + 1);
-                double allottedWidth = room * cellWidth;
+                double allottedWidth = advance;
+                if (naturalWidth > allottedWidth * OversizeGlyphTolerance)
+                {
+                    allottedWidth = (cellSpan + CountFollowingBlankCells(segText, starts, i + 1)) * cellWidth;
+                }
+
                 if (naturalWidth > allottedWidth * OversizeGlyphTolerance)
                 {
                     FlushRun();
@@ -1970,7 +1990,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
                 FlushRun();
                 double room = cellSpan + CountFollowingBlankCells(segText, starts, i + 1);
                 commands.Add(CreateClusterFallbackCommand(
-                    elem, primaryTypeface, italic, fontWeight, fallback, foreground, x,
+                    elem.ToString(), primaryTypeface, italic, fontWeight, fallback, foreground, x,
                     room * cellWidth, blink));
             }
 
@@ -2133,7 +2153,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     /// placing those correctly needs the shaping a raw glyph run does not do.
     /// </summary>
     private bool TryResolveGridGlyph(
-        string element,
+        ReadOnlySpan<char> element,
         Typeface primaryTypeface,
         bool italic,
         bool bold,
@@ -2151,39 +2171,59 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return false;
         }
 
+        var key = (rune.Value, italic, bold);
+        if (!_gridGlyphs.TryGetValue(key, out (GlyphTypeface? Font, ushort Glyph, double Width) known))
+        {
+            known = ResolveGridGlyph(rune, primaryTypeface, italic, bold, fallback);
+            _gridGlyphs[key] = known;
+        }
+
+        (font, glyphIndex, naturalWidth) = known;
+        return font is not null;
+    }
+
+    private (GlyphTypeface? Font, ushort Glyph, double Width) ResolveGridGlyph(
+        Rune rune,
+        Typeface primaryTypeface,
+        bool italic,
+        bool bold,
+        FontFallbackResolver fallback)
+    {
         GlyphTypeface? resolved = fallback.Resolve(rune.Value);
         if (resolved is null)
         {
-            return false;
+            return default;
         }
 
         GlyphTypeface? variant = ResolveGlyphVariant(resolved, primaryTypeface, italic, bold);
         GlyphTypeface use = variant is not null && variant.CharacterToGlyphMap.ContainsKey(rune.Value)
             ? variant
             : resolved;
-        if (!use.CharacterToGlyphMap.TryGetValue(rune.Value, out glyphIndex))
+        if (!use.CharacterToGlyphMap.TryGetValue(rune.Value, out ushort glyphIndex))
         {
-            return false;
+            return default;
         }
 
-        font = use;
         // GlyphTypeface.AdvanceWidths are normalized to the em square. Convert them to the same
         // DIPs used by GlyphRun's renderingEmSize before comparing against the terminal cell width.
         // Comparing normalized advances through the primary font loses precision when the cell width
         // came from FormattedText (Display mode and DPI rounding make the two values differ slightly).
-        naturalWidth = use.AdvanceWidths[glyphIndex] * FontSize;
-        return true;
+        return (use, glyphIndex, use.AdvanceWidths[glyphIndex] * FontSize);
     }
 
-    private static bool TryGetSingleRune(string element, out Rune rune)
+    private static bool TryGetSingleRune(ReadOnlySpan<char> element, out Rune rune) =>
+        Rune.DecodeFromUtf16(element, out rune, out int consumed) == System.Buffers.OperationStatus.Done &&
+        consumed == element.Length;
+
+    private static int[] GetSequentialStarts(int length)
     {
-        if (Rune.TryGetRuneAt(element, 0, out rune))
+        var starts = new int[length];
+        for (int index = 0; index < length; index++)
         {
-            return rune.Utf16SequenceLength == element.Length;
+            starts[index] = index;
         }
 
-        rune = default;
-        return false;
+        return starts;
     }
 
     private GlyphTypeface? ResolveGlyphVariant(
@@ -2596,6 +2636,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             ? Math.Min(wideEmScale, MaxWideGlyphGrowth)
             : 1.0;
         _glyphVariants.Clear();
+        _gridGlyphs.Clear();
         _metricsDirty = false;
     }
 
@@ -2822,9 +2863,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         return brush;
     }
 
-    private static int EstimateTextElementCellWidth(string element, bool ambiguousAsWide)
-        => TerminalWidthCalculator.EstimateGraphemeWidth(element.AsSpan(), ambiguousAsWide);
-
     // A line's shaped, position-relative paint commands, reused across repaints. Disposing it
     // releases any unmanaged text resources held by its commands (e.g. TextLine).
     private sealed class LineDrawable : IDisposable
@@ -2908,14 +2946,17 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         double fitAnchorY,
         bool blink) : IDrawCommand
     {
+        private GlyphRun? _run;
+
         public bool Blink => blink;
 
         public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
         {
             var origin = new Point(relativeX + offsetX, baselineY + offsetY);
             // The origin is what moves between repaints, and a GlyphRun bakes it in, so the run is
-            // assembled here from the arrays that were the expensive part to work out.
-            var run = new GlyphRun(
+            // assembled here from the arrays that were the expensive part to work out. A line that
+            // stays where it was (every other line, while one is being typed) hands over the same run.
+            GlyphRun run = _run is { } last && last.BaselineOrigin == origin ? last : _run = new GlyphRun(
                 typeface,
                 bidiLevel: 0,
                 isSideways: false,

@@ -5066,17 +5066,37 @@ internal sealed partial class AnsiTerminalBuffer
                 return false;
             }
 
-            for (int index = 0; index < Segments.Length; index++)
+            // Scrollback rows keep their segment array for life, so a moved row is settled here.
+            if (!ReferenceEquals(Segments, other.Segments))
             {
-                if (Segments[index] != other.Segments[index])
+                for (int index = 0; index < Segments.Length; index++)
                 {
-                    return false;
+                    if (Segments[index] != other.Segments[index])
+                    {
+                        return false;
+                    }
                 }
             }
 
             TerminalImage[] leftImages = Images ?? [];
             TerminalImage[] rightImages = other.Images ?? [];
             return leftImages.AsSpan().SequenceEqual(rightImages.AsSpan());
+        }
+
+        /// <summary>
+        /// Equal for lines that are <see cref="ContentEquals"/>. Covers only the text, which is
+        /// what tells rows apart; colours and the rest are left to the comparison.
+        /// </summary>
+        public int GetContentHash()
+        {
+            var hash = new HashCode();
+            hash.Add(CellLength);
+            foreach (TerminalRenderSegmentSnapshot segment in Segments)
+            {
+                hash.Add(segment.Text);
+            }
+
+            return hash.ToHashCode();
         }
     }
 
