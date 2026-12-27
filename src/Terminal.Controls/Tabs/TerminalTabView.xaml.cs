@@ -451,6 +451,11 @@ public partial class TerminalTabView : UserControl
     private void TerminalOutput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         _promptClickPoint = null;
+        if (IsCopyModeActive)
+        {
+            return; // 選択は画面の部品が受け、アプリやシェルへは送らない
+        }
+
         if (TryUnfoldAtPoint(e))
         {
             return;
@@ -490,6 +495,12 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalOutput_PreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (IsCopyModeActive)
+        {
+            SyncCopyModeToMouse(e);
+            return;
+        }
+
         if (IsRightClick(e))
         {
             _mouseState.EndLocalSelection();
@@ -531,7 +542,7 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalOutput_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (_mouseState.IsLocalSelectionActive)
+        if (_mouseState.IsLocalSelectionActive || IsCopyModeActive)
         {
             return;
         }
@@ -629,7 +640,7 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalOutput_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (TrySendMouseWheelEvent(e))
+        if (!IsCopyModeActive && TrySendMouseWheelEvent(e))
         {
             e.Handled = true;
         }
@@ -762,6 +773,12 @@ public partial class TerminalTabView : UserControl
     /// </remarks>
     private void TerminalInputProxy_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
+        if (IsCopyModeActive)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (HasPendingProxyText())
         {
             return;
@@ -881,7 +898,7 @@ public partial class TerminalTabView : UserControl
 
         return action.Kind switch
         {
-            TerminalKeyboardActionKind.Copy => Execute(CopySelectionToClipboard),
+            TerminalKeyboardActionKind.Copy => Execute(() => _ = CopySelectionToClipboard()),
             TerminalKeyboardActionKind.Paste => Execute(PasteFromClipboard),
             TerminalKeyboardActionKind.ScrollPreviousCommand => ExecuteScrollAction(action, upward: true, KeyOrigin(e)),
             TerminalKeyboardActionKind.ScrollNextCommand => ExecuteScrollAction(action, upward: false, KeyOrigin(e)),
@@ -993,6 +1010,7 @@ public partial class TerminalTabView : UserControl
         bool viewChanged = _viewportState.UpdateSize(columns, rows);
         if (viewChanged)
         {
+            ExitCopyMode(); // 折り返しが変わると、凍らせた画面の行はもう無い
             RenumberOutputTaps(() => _terminalBuffer.Resize(columns, rows));
             RequestDocumentRender(immediate: renderNow);
         }
@@ -1543,6 +1561,7 @@ public partial class TerminalTabView : UserControl
     /// and focus events deliberately do not come through here; they are not the human typing.</summary>
     private bool SendUserInput(string text, TerminalInputOrigin? origin = null)
     {
+        ExitCopyMode();
         if (!SendTerminalInput(text))
         {
             return false;
@@ -1642,12 +1661,12 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void CopySelectionToClipboard()
+    private bool CopySelectionToClipboard()
     {
         string text = TerminalOutput.GetSelectedText();
         if (string.IsNullOrEmpty(text))
         {
-            return;
+            return false;
         }
 
         // 画面選択のコピーは色付き（HTML/RTF）とプレーンテキストを併載する。選択セルの解決済み
@@ -1672,10 +1691,11 @@ public partial class TerminalTabView : UserControl
         catch (System.Runtime.InteropServices.ExternalException ex)
         {
             SetStatus($"Copy failed: the clipboard is in use by another program ({ex.Message.Trim()}).");
-            return;
+            return false;
         }
 
         SetStatus("Copied selection.");
+        return true;
     }
 
     private void UpdateUiState(bool isRunning)
@@ -1738,6 +1758,13 @@ public partial class TerminalTabView : UserControl
     /// </summary>
     private bool DeferRenderWhileHidden()
     {
+        if (IsCopyModeActive)
+        {
+            _renderThrottleTimer.Stop();
+            UpdateWindowTitle();
+            return true; // 抜けるときにまとめて描く
+        }
+
         if (IsVisible || _renderHiddenForTests)
         {
             return false;
@@ -1969,6 +1996,11 @@ public partial class TerminalTabView : UserControl
         }
 
         TerminalOutput.SetCompositionFlow(flow);
+        if (IsCopyModeActive)
+        {
+            UpdateCopyModeCursorOverlay(rowLeft, viewport.ContentTop, charWidth, charHeight, viewportBounds);
+            return;
+        }
 
         Rect cursorBounds = CalculateCursorBounds(
             left,
@@ -2481,6 +2513,7 @@ public partial class TerminalTabView : UserControl
 
     private void ReplaceTerminalBuffer(AnsiTerminalBuffer nextBuffer)
     {
+        ExitCopyMode();
         nextBuffer.PixelMetricsProvider = MeasurePixelMetrics;
         nextBuffer.AmbiguousWidthIsWide = _terminalBuffer.AmbiguousWidthIsWide;
         nextBuffer.ApplyColorTheme(_colorTheme);

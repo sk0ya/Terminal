@@ -32,7 +32,8 @@ internal enum TerminalWorkbenchShortcutAction
     DecreaseFontSize,
     ResetFontSize,
     CopyCommandOutput,
-    QuickSelect
+    QuickSelect,
+    CopyMode
 }
 
 internal static class TerminalWorkbenchShortcutCoordinator

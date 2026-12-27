@@ -35,7 +35,7 @@ public partial class TerminalTabView
 
     private IntPtr OnHorizontalWheelMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg != WmMouseHWheel || handled || !TerminalScrollHost.IsVisible)
+        if (msg != WmMouseHWheel || handled || IsCopyModeActive || !TerminalScrollHost.IsVisible)
         {
             return IntPtr.Zero;
         }

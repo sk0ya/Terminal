@@ -448,6 +448,12 @@ public partial class TerminalTabView
             return;
         }
 
+        if (IsCopyModeActive)
+        {
+            HandleCopyModeKey(e, key, modifiers);
+            return;
+        }
+
         TerminalWorkbenchShortcutAction shortcutAction = ResolveConfiguredWorkbenchShortcut(key, modifiers);
         switch (shortcutAction)
         {
@@ -471,6 +477,9 @@ public partial class TerminalTabView
                 break;
             case TerminalWorkbenchShortcutAction.QuickSelect:
                 EnterHintMode();
+                break;
+            case TerminalWorkbenchShortcutAction.CopyMode:
+                EnterCopyMode();
                 break;
         }
 
@@ -540,6 +549,7 @@ public partial class TerminalTabView
         if (_keyBindings.Matches("ResetFontSize", key, modifiers)) return TerminalWorkbenchShortcutAction.ResetFontSize;
         if (_keyBindings.Matches("CopyCommandOutput", key, modifiers)) return TerminalWorkbenchShortcutAction.CopyCommandOutput;
         if (_keyBindings.Matches("QuickSelect", key, modifiers)) return TerminalWorkbenchShortcutAction.QuickSelect;
+        if (_keyBindings.Matches("CopyMode", key, modifiers)) return TerminalWorkbenchShortcutAction.CopyMode;
         return TerminalWorkbenchShortcutAction.None;
     }
 

@@ -98,6 +98,7 @@ public partial class TerminalTabView
     private int? ResolveStickyCommandLine()
     {
         if (!_isStickyScrollEnabled ||
+            IsCopyModeActive ||
             _terminalBuffer.IsAlternateScreenActive ||
             !_commandNavigation.HasPrompts)
         {

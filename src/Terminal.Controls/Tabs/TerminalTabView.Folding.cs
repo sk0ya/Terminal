@@ -195,8 +195,10 @@ public partial class TerminalTabView
         }
 
         _foldMap.ToBuffer(displayLine, out TerminalFold? summary);
-        return summary is { } fold
-            ? _terminalBuffer.GetPlainTextForAbsoluteLineRange(fold.Start, fold.End)
+        // コピーモードの間は折りたたみの表も凍っているので、その後に頭から捨てられた行のぶんを引く。
+        int removed = IsCopyModeActive ? (int)(_terminalBuffer.RemovedHeadLineCount - _copyModeRemovedLines) : 0;
+        return summary is { } fold && fold.Start >= removed
+            ? _terminalBuffer.GetPlainTextForAbsoluteLineRange(fold.Start - removed, fold.End - removed)
             : null;
     }
 

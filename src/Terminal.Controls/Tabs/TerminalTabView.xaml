@@ -353,6 +353,50 @@
                         BorderThickness="2"
                         BorderBrush="{DynamicResource HistoryPopupAccentBrush}" />
 
+                <!-- コピーモード：今そのモードにいることと、次に押せるキー。検索のときは語を打つ欄に替わる。 -->
+                <Border x:Name="CopyModeOverlay"
+                        Panel.ZIndex="5"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,20,8"
+                        Padding="10,4"
+                        CornerRadius="4"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource HistoryPopupBackgroundBrush}"
+                        BorderBrush="{DynamicResource HistoryPopupAccentBrush}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="コピーモード"
+                                   Margin="0,0,12,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource HistoryPopupForegroundBrush}" />
+                        <TextBlock x:Name="CopyModeHintText"
+                                   VerticalAlignment="Center"
+                                   FontSize="14"
+                                   Foreground="{DynamicResource HistoryPopupForegroundBrush}" />
+                        <StackPanel x:Name="CopyModeSearchPanel"
+                                    Orientation="Horizontal"
+                                    Visibility="Collapsed">
+                            <TextBlock x:Name="CopyModeSearchPrefix"
+                                       VerticalAlignment="Center"
+                                       FontSize="14"
+                                       Foreground="{DynamicResource HistoryPopupForegroundBrush}" />
+                            <TextBox x:Name="CopyModeSearchBox"
+                                     MinWidth="180"
+                                     AutomationProperties.Name="コピーモードの検索"
+                                     BorderThickness="0"
+                                     Background="Transparent"
+                                     Foreground="{DynamicResource HistoryPopupForegroundBrush}"
+                                     CaretBrush="{DynamicResource HistoryPopupAccentBrush}"
+                                     SelectionBrush="{DynamicResource HistoryPopupAccentBrush}"
+                                     FontSize="14"
+                                     VerticalContentAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Visual bell: flashed over the terminal area when BellStyle includes Visual. -->
                 <Border x:Name="BellFlashOverlay"
                         Panel.ZIndex="4"

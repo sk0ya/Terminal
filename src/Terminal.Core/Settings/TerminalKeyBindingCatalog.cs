@@ -20,6 +20,7 @@ public static class TerminalKeyBindingCatalog
             ["SaveTranscript"] = "Ctrl+Shift+S",
             ["CopyCommandOutput"] = "Ctrl+Shift+O",
             ["QuickSelect"] = "Ctrl+Shift+Space",
+            ["CopyMode"] = "Ctrl+Shift+X",
             ["Restart"] = "Ctrl+Shift+R",
             ["IncreaseFontSize"] = "Ctrl+OemPlus",
             ["DecreaseFontSize"] = "Ctrl+OemMinus",
