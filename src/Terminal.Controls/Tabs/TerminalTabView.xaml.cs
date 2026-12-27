@@ -450,6 +450,7 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalOutput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        _promptClickPoint = null;
         if (TryUnfoldAtPoint(e))
         {
             return;
@@ -481,7 +482,10 @@ public partial class TerminalTabView : UserControl
             TryCaptureTerminalMouse();
             QueueTerminalInputFocus();
             e.Handled = true;
+            return;
         }
+
+        ArmPromptClick(e);
     }
 
     private void TerminalOutput_PreviewMouseUp(object sender, MouseButtonEventArgs e)
@@ -515,6 +519,7 @@ public partial class TerminalTabView : UserControl
         }
 
         QueueTerminalInputFocus();
+        CompletePromptClick(e);
 
         bool handled = TrySendMouseButtonEvent(e, pressed: false);
         ReleaseTerminalMouseCaptureIfIdle();

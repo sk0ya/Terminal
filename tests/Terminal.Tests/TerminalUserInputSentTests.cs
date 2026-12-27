@@ -43,7 +43,7 @@ public sealed class TerminalUserInputSentTests
             .GetMethod("SendUserInput", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(view, [text, null])!;
 
-    private static void Attach(TerminalTabView view, ITerminalSession session)
+    internal static void Attach(TerminalTabView view, ITerminalSession session)
     {
         var orchestrator = (TerminalSessionOrchestrator)typeof(TerminalTabView)
             .GetField("_sessionOrchestrator", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -56,7 +56,7 @@ public sealed class TerminalUserInputSentTests
         Assert.True(start.GetAwaiter().GetResult().Started);
     }
 
-    private sealed class RecordingSession : ITerminalSession
+    internal sealed class RecordingSession : ITerminalSession
     {
         public List<string> Writes { get; } = [];
         public TerminalSessionCapabilities Capabilities { get; } = new(
