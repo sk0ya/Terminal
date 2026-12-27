@@ -64,7 +64,7 @@ public sealed class TerminalMouseCoordinatorTests
     [InlineData(-120, 65)]
     public void WheelUsesXtermWheelCodes(int delta, int code)
     {
-        Assert.Equal($"\u001b[<{code};8;9M", Text(_coordinator.ResolveWheel(State(encoding: TerminalMouseEncoding.Sgr), delta, 8, 9, 120)));
+        Assert.Equal($"\u001b[<{code};8;9M", Text(_coordinator.ResolveWheel(State(encoding: TerminalMouseEncoding.Sgr), delta, 8, 9)));
     }
 
     [Theory]
@@ -86,10 +86,25 @@ public sealed class TerminalMouseCoordinatorTests
     }
 
     [Fact]
+    public void SmallWheelDeltasReportOncePerFullNotch()
+    {
+        TerminalMouseState state = State(encoding: TerminalMouseEncoding.Sgr);
+        for (int i = 0; i < 3; i++)
+        {
+            TerminalMouseAction partial = _coordinator.ResolveWheel(state, 30, 8, 9);
+            Assert.True(partial.Handled);
+            Assert.Null(partial.BytePayload);
+        }
+
+        Assert.Equal("\u001b[<64;8;9M", Text(_coordinator.ResolveWheel(state, 30, 8, 9)));
+        Assert.Equal("\u001b[<65;8;9M\u001b[<65;8;9M", Text(_coordinator.ResolveWheel(state, -240, 8, 9)));
+    }
+
+    [Fact]
     public void AlternateScrollRequiresModesAndRepeatsCursorSequence()
     {
         TerminalMouseState disabled = State(tracking: TerminalMouseTrackingMode.Off);
-        Assert.False(_coordinator.ResolveWheel(disabled, 120, 1, 1, 120).Handled);
+        Assert.False(_coordinator.ResolveWheel(disabled, 120, 1, 1).Handled);
 
         TerminalMouseState enabled = disabled with
         {
@@ -98,8 +113,8 @@ public sealed class TerminalMouseCoordinatorTests
             AlternateScrollUpSequence = "\u001b[A",
             AlternateScrollDownSequence = "\u001b[B"
         };
-        Assert.Equal("\u001b[A\u001b[A", Text(_coordinator.ResolveWheel(enabled, 240, 1, 1, 120)));
-        Assert.Equal("\u001bOB", Text(_coordinator.ResolveWheel(enabled with { AlternateScrollDownSequence = "\u001bOB" }, -120, 1, 1, 120)));
+        Assert.Equal("\u001b[A\u001b[A", Text(_coordinator.ResolveWheel(enabled, 240, 1, 1)));
+        Assert.Equal("\u001bOB", Text(_coordinator.ResolveWheel(enabled with { AlternateScrollDownSequence = "\u001bOB" }, -120, 1, 1)));
     }
 
     [Fact]
@@ -173,7 +188,7 @@ public sealed class TerminalMouseCoordinatorTests
             AlternateScrollUpSequence = "\u001b[A"
         };
 
-        TerminalMouseAction action = _coordinator.ResolveWheel(state, 120, 1, 1, 120);
+        TerminalMouseAction action = _coordinator.ResolveWheel(state, 120, 1, 1);
         Assert.Null(action.BytePayload);
         Assert.Equal("\u001b[A", action.TextPayload);
     }

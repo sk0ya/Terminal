@@ -885,6 +885,26 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         MoveHorizontal(TerminalScrollDelta.PageForward);
     }
 
+    private readonly TerminalWheelAccumulator _wheel = new();
+
+    /// <summary>Scrolls by the distance the wheel turned: the system's lines per notch (or a page), in whole lines.</summary>
+    public void ScrollByWheel(int delta)
+    {
+        EnsureMetrics();
+        int linesPerNotch = SystemParameters.WheelScrollLines;
+        if (linesPerNotch < 0)
+        {
+            // "One screen at a time" in the mouse settings.
+            linesPerNotch = Math.Max(1, (int)(ViewportHeight / _cellSize.Height));
+        }
+
+        int lines = _wheel.Add(delta, linesPerNotch);
+        if (lines != 0)
+        {
+            SetVerticalOffset(VerticalOffset - (lines * _cellSize.Height));
+        }
+    }
+
     public void MouseWheelUp()
     {
         MoveVertical(TerminalScrollDelta.WheelBackward, SystemParameters.WheelScrollLines);

@@ -1,5 +1,6 @@
 using Terminal.Buffer;
 using Terminal.Input;
+using Terminal.Rendering;
 
 namespace Terminal.Tabs;
 
@@ -21,6 +22,9 @@ internal sealed record TerminalMouseAction(bool Handled, byte[]? BytePayload = n
 
 internal sealed class TerminalMouseCoordinator
 {
+    private readonly TerminalWheelAccumulator _verticalWheel = new();
+    private readonly TerminalWheelAccumulator _horizontalWheel = new();
+
     public bool IsLocalSelectionActive { get; private set; }
 
     public bool IsCaptureActive { get; private set; }
@@ -77,8 +81,8 @@ internal sealed class TerminalMouseCoordinator
         return Encode(state, code, column, row, sgrRelease: false);
     }
 
-    public TerminalMouseAction ResolveWheel(
-        TerminalMouseState state, int delta, int column, int row, int wheelDelta)
+    /// <summary>One report (or cursor key) per full notch. A delta that only adds to an unfinished notch is handled with no payload.</summary>
+    public TerminalMouseAction ResolveWheel(TerminalMouseState state, int delta, int column, int row)
     {
         if (!state.SupportsInput)
         {
@@ -87,7 +91,7 @@ internal sealed class TerminalMouseCoordinator
 
         if (state.TrackingMode != TerminalMouseTrackingMode.Off)
         {
-            return Encode(state, delta > 0 ? 64 : 65, column, row, sgrRelease: false);
+            return EncodeWheel(state, delta > 0 ? 64 : 65, column, row, _verticalWheel.Add(delta));
         }
 
         if (!state.AlternateScrollEnabled || !state.IsAlternateScreenActive)
@@ -103,8 +107,8 @@ internal sealed class TerminalMouseCoordinator
             return Unhandled();
         }
 
-        int repeats = Math.Max(1, Math.Abs(delta) / wheelDelta);
-        return new(true, TextPayload: string.Concat(Enumerable.Repeat(sequence, repeats)));
+        int repeats = Math.Abs(_verticalWheel.Add(delta));
+        return repeats == 0 ? new(true) : new(true, TextPayload: string.Concat(Enumerable.Repeat(sequence, repeats)));
     }
 
     /// <summary>
@@ -119,7 +123,18 @@ internal sealed class TerminalMouseCoordinator
             return Unhandled();
         }
 
-        return Encode(state, delta > 0 ? 67 : 66, column, row, sgrRelease: false);
+        return EncodeWheel(state, delta > 0 ? 67 : 66, column, row, _horizontalWheel.Add(delta));
+    }
+
+    private static TerminalMouseAction EncodeWheel(TerminalMouseState state, int code, int column, int row, int notches)
+    {
+        if (notches == 0)
+        {
+            return new(true);
+        }
+
+        byte[] report = Encode(state, code, column, row, sgrRelease: false).BytePayload!;
+        return new(true, Enumerable.Repeat(report, Math.Abs(notches)).SelectMany(bytes => bytes).ToArray());
     }
 
     private static bool CanReport(TerminalMouseState state) =>

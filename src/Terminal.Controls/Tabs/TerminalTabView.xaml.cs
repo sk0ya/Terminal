@@ -640,10 +640,13 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalOutput_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (!IsCopyModeActive && TrySendMouseWheelEvent(e))
+        // The ScrollViewer would move a full notch for every event, however small its delta, so it never gets to see one.
+        if (IsCopyModeActive || !TrySendMouseWheelEvent(e))
         {
-            e.Handled = true;
+            TerminalOutput.ScrollByWheel(e.Delta);
         }
+
+        e.Handled = true;
     }
 
     private void TerminalOutput_LostMouseCapture(object sender, MouseEventArgs e)
@@ -3103,7 +3106,7 @@ public partial class TerminalTabView : UserControl
         if (_terminalBuffer.MouseTrackingMode == TerminalMouseTrackingMode.Off)
         {
             return ExecuteMouseAction(_mouseState.ResolveWheel(
-                BuildMouseState(), e.Delta, 1, 1, Mouse.MouseWheelDeltaForOneLine));
+                BuildMouseState(), e.Delta, 1, 1));
         }
 
         Point position = e.GetPosition(TerminalScrollHost);
@@ -3111,7 +3114,7 @@ public partial class TerminalTabView : UserControl
         {
             GetMousePixel(position, out int px, out int py);
             return ExecuteMouseAction(_mouseState.ResolveWheel(
-                BuildMouseState(), e.Delta, px, py, Mouse.MouseWheelDeltaForOneLine));
+                BuildMouseState(), e.Delta, px, py));
         }
 
         if (!TryGetMouseCell(position, out int column, out int row))
@@ -3120,7 +3123,7 @@ public partial class TerminalTabView : UserControl
         }
 
         return ExecuteMouseAction(_mouseState.ResolveWheel(
-            BuildMouseState(), e.Delta, column, row, Mouse.MouseWheelDeltaForOneLine));
+            BuildMouseState(), e.Delta, column, row));
     }
 
     private bool ExecuteMouseAction(TerminalMouseAction action)
@@ -3135,7 +3138,8 @@ public partial class TerminalTabView : UserControl
             return SendTerminalInput(action.BytePayload);
         }
 
-        return action.TextPayload is not null && SendTerminalInput(action.TextPayload);
+        // No payload: the action was taken in without anything to send yet (part of a wheel notch).
+        return action.TextPayload is null || SendTerminalInput(action.TextPayload);
     }
 
     private static TerminalMouseButton MapMouseButton(MouseButton button)
