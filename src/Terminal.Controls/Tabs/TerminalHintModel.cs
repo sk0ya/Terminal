@@ -3,7 +3,11 @@ using System.Text.RegularExpressions;
 namespace Terminal.Tabs;
 
 /// <summary>One labelled target on screen: a run of text the user can pick by typing its label.</summary>
-internal readonly record struct TerminalHint(int LineIndex, int Start, int Length, string Text, string Label);
+/// <param name="Text">What copying takes.</param>
+/// <param name="OpenTarget">What opening takes: the URL, or the path with the position printed after it
+/// (<c>:12:5</c>, <c>(12,5)</c>). Null for things that cannot be opened, such as a git hash.</param>
+internal readonly record struct TerminalHint(
+    int LineIndex, int Start, int Length, string Text, string Label, string? OpenTarget = null);
 
 /// <summary>
 /// Hint mode (Quick Select): finds things worth copying on screen — URLs, paths, git hashes,
@@ -18,13 +22,15 @@ internal static class TerminalHintFinder
     private static readonly Regex Targets = new(
         string.Join('|',
             // URLs.
-            @"\b(?:https?|ftp|file)://[^\s<>""'`]+",
+            @"(?<url>\b(?:https?|ftp|file)://[^\s<>""'`]+)",
             // UUIDs (before hashes, which would take their first group).
             @"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
             // Windows paths: drive-rooted or UNC.
-            @"(?:\b[A-Za-z]:\\|\\\\)[^\s<>""'|*?]+",
+            @"(?<path>(?:\b[A-Za-z]:\\|\\\\)[^\s<>""'|*?]+)",
             // Slash paths with at least one separator: /usr/bin, ~/x, ./a/b, src/foo.cs.
-            @"(?<![\w.\-/~])(?:~|\.{1,2})?/?[\w.\-]+(?:/[\w.\-]+)+/?",
+            @"(?<path>(?<![\w.\-/~])(?:~|\.{1,2})?/?[\w.\-]+(?:/[\w.\-]+)+/?)",
+            // Relative Windows paths, as ripgrep prints them: src\foo.cs.
+            @"(?<path>(?<![\w.\-\\:~])(?:~\\|\.{1,2}\\)?[\w.\-]+(?:\\[\w.\-]+)+)",
             // IPv4, optionally with a port.
             @"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b",
             // Git hashes: 7-40 hex digits with at least one letter and one digit.
@@ -32,22 +38,30 @@ internal static class TerminalHintFinder
         RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(100));
 
+    /// <summary>The position a tool prints right after a path: <c>:12</c>, <c>:12:5</c> or <c>(12,5)</c>.</summary>
+    private static readonly Regex Position = new(
+        @"\G(?::\d+(?::\d+)?|\(\d+(?:,\d+)*\))", RegexOptions.CultureInvariant);
+
+    /// <summary>A drive-rooted path runs on into the <c>(12,5)</c> MSBuild prints after it.</summary>
+    private static readonly Regex ParenthesizedPosition = new(
+        @"^(?<path>.+?)(?<position>\(\d+(?:,\d+)*\))[:.,;]*$", RegexOptions.CultureInvariant);
+
     private const string TrailingPunctuation = ".,;:!?'\")]}>";
 
     /// <summary>Finds and labels the targets in <paramref name="lines"/> (absolute line index, text).</summary>
     public static IReadOnlyList<TerminalHint> Find(IEnumerable<(int LineIndex, string Text)> lines)
     {
-        var found = new List<(int LineIndex, int Start, string Text)>();
+        var found = new List<(int LineIndex, int Start, string Text, string? OpenTarget)>();
         try
         {
             foreach ((int lineIndex, string text) in lines)
             {
                 for (Match match = Targets.Match(text); match.Success; match = match.NextMatch())
                 {
-                    string value = match.Value.TrimEnd(TrailingPunctuation.ToCharArray());
+                    (string value, string? openTarget) = Read(match, text);
                     if (value.Length >= 4)
                     {
-                        found.Add((lineIndex, match.Index, value));
+                        found.Add((lineIndex, match.Index, value, openTarget));
                     }
                 }
             }
@@ -59,18 +73,44 @@ internal static class TerminalHintFinder
 
         // Nearest the bottom first, right to left within a row.
         found.Sort((a, b) => a.LineIndex != b.LineIndex ? b.LineIndex.CompareTo(a.LineIndex) : b.Start.CompareTo(a.Start));
-        var uniqueTexts = found.Select(f => f.Text).Distinct(StringComparer.Ordinal).ToList();
-        IReadOnlyList<string> labels = CreateLabels(uniqueTexts.Count);
-        var labelByText = new Dictionary<string, string>(StringComparer.Ordinal);
+        // The same file at two positions is two targets: opening them goes to different places.
+        var unique = found.Select(f => (f.Text, f.OpenTarget)).Distinct().ToList();
+        IReadOnlyList<string> labels = CreateLabels(unique.Count);
+        var labelByTarget = new Dictionary<(string, string?), string>();
         for (int index = 0; index < labels.Count; index++)
         {
-            labelByText[uniqueTexts[index]] = labels[index];
+            labelByTarget[unique[index]] = labels[index];
         }
 
         return found
-            .Where(f => labelByText.ContainsKey(f.Text))
-            .Select(f => new TerminalHint(f.LineIndex, f.Start, f.Text.Length, f.Text, labelByText[f.Text]))
+            .Where(f => labelByTarget.ContainsKey((f.Text, f.OpenTarget)))
+            .Select(f => new TerminalHint(f.LineIndex, f.Start, f.Text.Length, f.Text, labelByTarget[(f.Text, f.OpenTarget)], f.OpenTarget))
             .ToList();
+    }
+
+    private static (string Text, string? OpenTarget) Read(Match match, string line)
+    {
+        string text = match.Value.TrimEnd(TrailingPunctuation.ToCharArray());
+        if (match.Groups["url"].Success)
+        {
+            return (text, text);
+        }
+
+        if (!match.Groups["path"].Success)
+        {
+            return (text, null);
+        }
+
+        if (ParenthesizedPosition.Match(match.Value) is { Success: true } parenthesized)
+        {
+            string path = parenthesized.Groups["path"].Value;
+            return (path, path + parenthesized.Groups["position"].Value);
+        }
+
+        // Only when the position directly follows: "see a/b.cs. (12)" is not one.
+        return text.Length == match.Length && Position.Match(line, match.Index + match.Length) is { Success: true } position
+            ? (text, text + position.Value)
+            : (text, text);
     }
 
     /// <summary>
@@ -119,6 +159,9 @@ internal enum TerminalHintKeyResult
     /// <summary>A hint was chosen with Shift; copy it and paste it into the terminal.</summary>
     CopyAndPaste,
 
+    /// <summary>A hint was chosen while opening; open its target.</summary>
+    Open,
+
     /// <summary>Leave hint mode without choosing.</summary>
     Cancel
 }
@@ -137,25 +180,38 @@ internal sealed class TerminalHintSelection
 
     public TerminalHint? Chosen { get; private set; }
 
+    /// <summary>Whether choosing opens the target instead of copying it.</summary>
+    public bool Opening { get; private set; }
+
+    /// <summary>Switches between copying and opening; the letters typed so far are dropped.</summary>
+    public void ToggleOpening()
+    {
+        Opening = !Opening;
+        Typed = string.Empty;
+    }
+
     /// <summary>The hints whose label still starts with what was typed.</summary>
     public IEnumerable<TerminalHint> Remaining =>
-        _hints.Where(hint => hint.Label.StartsWith(Typed, StringComparison.Ordinal));
+        Candidates.Where(hint => hint.Label.StartsWith(Typed, StringComparison.Ordinal));
+
+    private IEnumerable<TerminalHint> Candidates =>
+        Opening ? _hints.Where(hint => hint.OpenTarget is not null) : _hints;
 
     /// <summary>A letter typed: narrows the hints, and chooses one once its whole label is typed.
     /// A letter that matches no label is ignored.</summary>
     public TerminalHintKeyResult TypeLetter(char letter, bool shift)
     {
         string next = Typed + char.ToLowerInvariant(letter);
-        if (!_hints.Any(hint => hint.Label.StartsWith(next, StringComparison.Ordinal)))
+        if (!Candidates.Any(hint => hint.Label.StartsWith(next, StringComparison.Ordinal)))
         {
             return TerminalHintKeyResult.Continue;
         }
 
         Typed = next;
-        if (_hints.FirstOrDefault(hint => hint.Label == Typed) is { Label.Length: > 0 } chosen)
+        if (Candidates.FirstOrDefault(hint => hint.Label == Typed) is { Label.Length: > 0 } chosen)
         {
             Chosen = chosen;
-            return shift ? TerminalHintKeyResult.CopyAndPaste : TerminalHintKeyResult.Copy;
+            return Opening ? TerminalHintKeyResult.Open : shift ? TerminalHintKeyResult.CopyAndPaste : TerminalHintKeyResult.Copy;
         }
 
         return TerminalHintKeyResult.Continue;

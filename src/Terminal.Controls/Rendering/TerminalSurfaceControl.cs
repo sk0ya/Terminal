@@ -1378,28 +1378,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
         textIndex = Math.Clamp(textIndex, 0, text.Length - 1);
 
-        static bool IsWordChar(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
-
-        if (!IsWordChar(text[textIndex]))
-        {
-            SelectRange(new TerminalTextRange(
-                new TerminalTextPosition(lineIndex, textIndex),
-                new TerminalTextPosition(lineIndex, textIndex + 1)));
-            return;
-        }
-
-        int start = textIndex;
-        while (start > 0 && IsWordChar(text[start - 1]))
-        {
-            start--;
-        }
-
-        int end = textIndex;
-        while (end < text.Length && IsWordChar(text[end]))
-        {
-            end++;
-        }
-
+        (int start, int end) = TerminalWordRange.At(text, textIndex);
         SelectRange(new TerminalTextRange(
             new TerminalTextPosition(lineIndex, start),
             new TerminalTextPosition(lineIndex, end)));

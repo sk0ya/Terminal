@@ -397,6 +397,31 @@
                     </StackPanel>
                 </Border>
 
+                <!-- 札で選んでいる間：文字を打つとコピーか開くか、次に押せるキー。 -->
+                <Border x:Name="HintModeOverlay"
+                        Panel.ZIndex="5"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,20,8"
+                        Padding="10,4"
+                        CornerRadius="4"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False"
+                        Background="{DynamicResource HistoryPopupBackgroundBrush}"
+                        BorderBrush="{DynamicResource HistoryPopupAccentBrush}"
+                        BorderThickness="1">
+                    <DockPanel>
+                        <TextBlock x:Name="HintModeTitle"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource HistoryPopupForegroundBrush}" />
+                        <TextBlock x:Name="HintModeText"
+                                   FontSize="14"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource HistoryPopupForegroundBrush}" />
+                    </DockPanel>
+                </Border>
+
                 <!-- Visual bell: flashed over the terminal area when BellStyle includes Visual. -->
                 <Border x:Name="BellFlashOverlay"
                         Panel.ZIndex="4"

@@ -409,13 +409,16 @@ public partial class TerminalTabView : UserControl
         await RecoverSessionAsync();
     }
 
-    private void TerminalOutput_HyperlinkActivated(object? sender, TerminalHyperlinkActivatedEventArgs e)
+    private void TerminalOutput_HyperlinkActivated(object? sender, TerminalHyperlinkActivatedEventArgs e) => OpenHyperlink(e);
+
+    /// <summary>Opens a link through the host, or with the OS shell. False when nothing could open it.</summary>
+    private bool OpenHyperlink(TerminalHyperlinkActivatedEventArgs e)
     {
         // Give the host a chance to route the link itself (e.g. an in-app browser).
         HyperlinkActivated?.Invoke(this, e);
         if (e.Handled)
         {
-            return;
+            return true;
         }
 
         try
@@ -424,10 +427,12 @@ public partial class TerminalTabView : UserControl
             {
                 UseShellExecute = true
             });
+            return true;
         }
         catch (Exception ex)
         {
             SetStatus($"Failed to open link: {ex.Message}");
+            return false;
         }
     }
 

@@ -1,16 +1,22 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
+
+using Terminal.Rendering;
 
 namespace Terminal.Tabs;
 
 /// <summary>
 /// Hint mode (Quick Select, Ctrl+Shift+Space): URLs, paths, hashes and the like on screen get
 /// short labels painted over them; typing a label copies that text, Shift+label also pastes it at
-/// the prompt. Escape, or any other key, leaves the mode.
+/// the prompt. Space switches to opening: a label then opens the file or URL, as Ctrl+click does.
+/// Escape, or any other key, leaves the mode.
 /// </summary>
 public partial class TerminalTabView
 {
     private TerminalHintSelection? _hintSelection;
+
+    private DispatcherTimer? _hintNoticeTimer;
 
     /// <summary>Whether hint mode is showing labels.</summary>
     public bool IsHintModeActive => _hintSelection is not null;
@@ -21,16 +27,21 @@ public partial class TerminalTabView
     /// </summary>
     public bool EnterHintMode()
     {
+        ExitCopyMode();
         IReadOnlyList<TerminalHint> hints = TerminalHintFinder.Find(CurrentSurface.GetVisibleLineTexts());
         if (hints.Count == 0)
         {
-            SetStatus("Nothing to select on screen.");
+            ShowHintNotice("画面にパスや URL がありません");
             return false;
         }
 
         CloseFindPanel();
         CloseHistoryPanel();
+        _hintNoticeTimer?.Stop();
         _hintSelection = new TerminalHintSelection(hints);
+        // 日本語入力が入ったままでも、札の文字がかなにならない。
+        InputMethod.SetIsInputMethodEnabled(TerminalInputProxy, false);
+        FocusTerminalInput();
         UpdateHintOverlay();
         return true;
     }
@@ -44,6 +55,8 @@ public partial class TerminalTabView
         }
 
         _hintSelection = null;
+        InputMethod.SetIsInputMethodEnabled(TerminalInputProxy, true);
+        HintModeOverlay.Visibility = Visibility.Collapsed;
         TerminalOutput.SetHints([], string.Empty);
     }
 
@@ -53,6 +66,18 @@ public partial class TerminalTabView
         e.Handled = true;
         if (_hintSelection is not { } selection)
         {
+            return;
+        }
+
+        if (key == Key.Space)
+        {
+            // Ctrl+Shift+Space を押し続けた分の繰り返しでは切り替えない。
+            if (!e.IsRepeat)
+            {
+                selection.ToggleOpening();
+                UpdateHintOverlay();
+            }
+
             return;
         }
 
@@ -74,6 +99,15 @@ public partial class TerminalTabView
             case TerminalHintKeyResult.Cancel:
                 ExitHintMode();
                 break;
+            case TerminalHintKeyResult.Open:
+                string target = selection.Chosen!.Value.OpenTarget!;
+                ExitHintMode();
+                if (!OpenHyperlink(new TerminalHyperlinkActivatedEventArgs(target)))
+                {
+                    ShowHintNotice($"開けませんでした：{target}");
+                }
+
+                break;
             default:
                 TerminalHint chosen = selection.Chosen!.Value;
                 ExitHintMode();
@@ -86,8 +120,36 @@ public partial class TerminalTabView
     {
         if (_hintSelection is { } selection)
         {
-            TerminalOutput.SetHints(selection.Remaining.ToList(), selection.Typed);
+            List<TerminalHint> remaining = selection.Remaining.ToList();
+            TerminalOutput.SetHints(remaining, selection.Typed);
+            HintModeTitle.Text = selection.Opening ? "文字で開く" : "文字でコピー";
+            HintModeText.Margin = new Thickness(12, 0, 0, 0);
+            HintModeText.Text = !selection.Opening ? "Shift＋文字 貼り付け　Space 開く　Esc 終了"
+                : remaining.Count > 0 ? "Space コピー　Esc 終了"
+                : "開けるものがありません　Space コピー　Esc 終了";
+            HintModeOverlay.Visibility = Visibility.Visible;
         }
+    }
+
+    /// <summary>札を出さずに、理由だけを少しの間見せる。</summary>
+    private void ShowHintNotice(string message)
+    {
+        if (_hintNoticeTimer is null)
+        {
+            _hintNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _hintNoticeTimer.Tick += (_, _) =>
+            {
+                _hintNoticeTimer.Stop();
+                HintModeOverlay.Visibility = Visibility.Collapsed;
+            };
+        }
+
+        HintModeTitle.Text = string.Empty;
+        HintModeText.Margin = default;
+        HintModeText.Text = message;
+        HintModeOverlay.Visibility = Visibility.Visible;
+        _hintNoticeTimer.Stop();
+        _hintNoticeTimer.Start();
     }
 
     private void UseHint(string text, bool paste)

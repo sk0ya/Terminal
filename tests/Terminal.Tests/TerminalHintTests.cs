@@ -75,4 +75,45 @@ public sealed class TerminalHintTests
         Assert.Equal(TerminalHintKeyResult.Continue, other.Backspace());
         Assert.Equal(string.Empty, other.Typed);
     }
+
+    [Theory]
+    [InlineData("at src/app.cs:12:5: bad", "src/app.cs", "src/app.cs:12:5")]
+    [InlineData("at src/app.cs(12,5): bad", "src/app.cs", "src/app.cs(12,5)")]
+    [InlineData(@"src\Tabs\app.cs:12:text", @"src\Tabs\app.cs", @"src\Tabs\app.cs:12")]
+    [InlineData(@"C:\work\app.cs(12,5): error CS1002", @"C:\work\app.cs", @"C:\work\app.cs(12,5)")]
+    [InlineData(@"C:\work\app.cs:120", @"C:\work\app.cs:120", @"C:\work\app.cs:120")]
+    [InlineData("https://example.com/a.", "https://example.com/a", "https://example.com/a")]
+    [InlineData("commit 6acf762", "6acf762", null)]
+    public void OpeningKeepsThePositionAfterAPath(string line, string text, string? openTarget)
+    {
+        TerminalHint hint = Assert.Single(TerminalHintFinder.Find([(0, line)]));
+        Assert.Equal(text, hint.Text);
+        Assert.Equal(openTarget, hint.OpenTarget);
+    }
+
+    [Fact]
+    public void TheSameFileAtTwoPositionsGetsTwoLabels()
+    {
+        IReadOnlyList<TerminalHint> hints = TerminalHintFinder.Find([(0, "src/app.cs:1"), (1, "src/app.cs:2")]);
+        Assert.Equal(2, hints.Select(hint => hint.Label).Distinct().Count());
+    }
+
+    [Fact]
+    public void OpeningOffersOnlyWhatCanBeOpened()
+    {
+        var selection = new TerminalHintSelection(
+        [
+            new(0, 0, 7, "6acf762", "a"),
+            new(1, 0, 10, "src/app.cs", "s", "src/app.cs:12"),
+        ]);
+
+        selection.ToggleOpening();
+        Assert.Equal("s", Assert.Single(selection.Remaining).Label);
+        Assert.Equal(TerminalHintKeyResult.Continue, selection.TypeLetter('a', shift: false));
+        Assert.Equal(TerminalHintKeyResult.Open, selection.TypeLetter('s', shift: false));
+        Assert.Equal("src/app.cs:12", selection.Chosen?.OpenTarget);
+
+        selection.ToggleOpening();
+        Assert.Equal(TerminalHintKeyResult.Copy, selection.TypeLetter('a', shift: false));
+    }
 }
