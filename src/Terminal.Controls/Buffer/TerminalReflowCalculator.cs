@@ -56,7 +56,6 @@ internal static class TerminalReflowCalculator
         out int savedCursorTargetColumn,
         out bool cursorTargetWrapPending,
         out bool savedCursorTargetWrapPending,
-        List<int>? origins = null,
         bool keepWidthOfUnchangedLines = false)
     {
         // 幅を変えるたび（ウィンドウやペインの縁を引きずる間は毎フレーム）スクロールバックの全行を通るので、
@@ -66,7 +65,6 @@ internal static class TerminalReflowCalculator
         cursorTargetWrapPending = savedCursorTargetWrapPending = false;
         var cells = new List<TerminalCell>(targetColumns * 2);
         var images = new List<(int Offset, TerminalImage Image)>();
-        origins?.Clear();
         int sourceRow = 0;
         while (sourceRow < source.Count)
         {
@@ -74,9 +72,8 @@ internal static class TerminalReflowCalculator
             if (TryCarryVerbatim(source[sourceRow], targetColumns, keepWidthOfUnchangedLines, out TerminalLine? carried))
             {
                 // 1 行で完結し、新しい幅にそのまま収まる行（大半の行）は中身が変わらない。同じ幅なら行そのものを、
-                // 幅が違えば中身を写しただけの行を置き、呼び出し側が描画用のスナップショットも使い回せるよう元の行を伝える。
+                // 幅が違えば中身を写しただけの行を置く。
                 result.Add(carried);
-                origins?.Add(sourceRow);
                 if (cursorSourceRow == sourceRow)
                 {
                     TerminalReflowPositionMapper.Map(source, sourceRow, sourceRow, cursorSourceRow, cursorSourceColumn,
@@ -174,14 +171,6 @@ internal static class TerminalReflowCalculator
                 }
             }
 
-            if (origins is not null)
-            {
-                for (int row = outputStart; row < result.Count; row++)
-                {
-                    origins.Add(-1);
-                }
-            }
-
             // 位置の写し先を求めるのは、その位置を含む論理行だけでよい（他の行の答えは使わない）。
             if (cursorSourceRow >= logicalStart && cursorSourceRow <= logicalEnd)
             {
@@ -211,7 +200,7 @@ internal static class TerminalReflowCalculator
     private static bool TryCarryVerbatim(TerminalLine line, int targetColumns, bool keepWidth, out TerminalLine carried)
     {
         carried = line;
-        if (ContinuesOnNextRow(line) || line.Images.Count > 0)
+        if (ContinuesOnNextRow(line) || line.HasImages)
         {
             return false;
         }
@@ -333,8 +322,7 @@ internal static class TerminalReflowCalculator
         }
 
         TerminalCell last = line.Cells[^1];
-        bool blank = !last.IsContinuation && (string.IsNullOrEmpty(last.Text) || last.Text == " ") &&
-            last.Style == TerminalStyle.Default && last.Hyperlink is null;
+        bool blank = !last.IsContinuation && last.HasBlankText && last.StyleId == 0 && last.HyperlinkNumber == 0;
         return !blank;
     }
 
@@ -342,7 +330,7 @@ internal static class TerminalReflowCalculator
     {
         for (int column = line.Cells.Length - 1; column >= 0; column--)
         {
-            if (!string.IsNullOrEmpty(line.Cells[column].Text) && line.Cells[column].Text != " ")
+            if (!line.Cells[column].HasBlankText)
             {
                 return column;
             }

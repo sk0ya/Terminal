@@ -122,7 +122,9 @@ internal sealed partial class AnsiTerminalBuffer
     private readonly Color[] _ansiPalette = TerminalColorTheme.Default.AnsiPalette.ToArray();
     private readonly TerminalScreenStore _screenStore;
     private readonly List<TerminalRenderLineSnapshot> _scrollbackRenderCache = [];
-    private readonly List<int> _reflowOrigins = [];
+    // スクロールバックを最後に全部折り返し直した桁数と、まだ折り返し直していない行が残っているか。
+    private int _historyColumns;
+    private bool _historyReflowPending;
     private readonly VtParser _parser;
     private readonly StringBuilder _pendingClusterText = new();
     private readonly Dictionary<int, bool> _savedPrivateModes = [];
@@ -301,6 +303,7 @@ internal sealed partial class AnsiTerminalBuffer
         _columns = Math.Max(columns, (short)MinColumns);
         _rows = Math.Max(rows, (short)MinRows);
         _screenStore = new TerminalScreenStore(_rows, _columns, normalizedScrollbackLimit);
+        _historyColumns = _columns;
         _screenRenderCache = new TerminalRenderLineSnapshot[_rows];
         _tabStops = CreateDefaultTabStops(_columns);
         ResetMargins();
@@ -381,7 +384,18 @@ internal sealed partial class AnsiTerminalBuffer
     }
     public int KittyKeyboardFlags => _kittyKeyboardFlags;
 
-    public void Resize(short columns, short rows)
+    /// <summary>後回しにした履歴の折り返し直しが残っている（<see cref="CompleteHistoryReflow"/> で済ませる）。</summary>
+    internal bool IsHistoryReflowPending => _historyReflowPending;
+
+    public void Resize(short columns, short rows) => Resize(columns, rows, deferHistoryReflow: false);
+
+    /// <summary>
+    /// <paramref name="deferHistoryReflow"/> なら、スクロールバックは画面のすぐ上の行だけを折り返し直し、残りは元の
+    /// 折り返しのまま置いて <see cref="CompleteHistoryReflow"/> まで待つ。縁を引きずる間は 1 歩ごとに幅が変わるので、
+    /// 見えていない 1 万行を毎回折り返し直すと描画が引きずりに付いてこない。行は自分の幅と折り返しの印を持っているので、
+    /// 元の折り返しのまま残した行も後で（何歩分まとめてでも）正しく直せる。
+    /// </summary>
+    internal void Resize(short columns, short rows, bool deferHistoryReflow)
     {
         int newColumns = Math.Max(columns, (short)MinColumns);
         int newRows = Math.Max(rows, (short)MinRows);
@@ -397,7 +411,7 @@ internal sealed partial class AnsiTerminalBuffer
 
         if (_primaryScreenBackup is null)
         {
-            ResizePrimaryScreen(newColumns, newRows);
+            ReflowPrimaryScreen(newColumns, newRows, deferHistoryReflow);
         }
         else
         {
@@ -412,12 +426,64 @@ internal sealed partial class AnsiTerminalBuffer
         ResetScreenRenderCache();
     }
 
-    private void ResizePrimaryScreen(int newColumns, int newRows)
+    /// <summary>後回しにしたスクロールバックを今の幅で折り返し直す。行番号は付け直しになる。</summary>
+    /// <returns>直す行が残っていて、実際に直したなら true。</returns>
+    internal bool CompleteHistoryReflow()
     {
-        ReflowPrimaryScreen(newColumns, newRows);
+        // 代替画面の間は主画面ごと置いてあり、戻るときにまとめて折り返し直す。
+        if (!_historyReflowPending || _primaryScreenBackup is not null)
+        {
+            return false;
+        }
+
+        ReflowHistory(_columns, firstRow: 0, pushedRows: []);
+        _historyReflowPending = false;
+        _renderCacheDirty = true;
+        return true;
     }
 
-    private void ReflowPrimaryScreen(int newColumns, int newRows)
+    /// <summary>
+    /// スクロールバックの <paramref name="firstRow"/> 行目から後ろだけを折り返し直し、画面から押し出された
+    /// <paramref name="pushedRows"/> を足して、上限を超えた古い行を落とす。
+    /// </summary>
+    private void ReflowHistory(int columns, int firstRow, List<TerminalLine> pushedRows)
+    {
+        List<TerminalLine> tail = [];
+        if (firstRow < _scrollback.Count)
+        {
+            tail = TerminalReflowCalculator.ReflowLinesWithWrapState(
+                _scrollback.GetRange(firstRow, _scrollback.Count - firstRow),
+                columns, -1, 0, out _, out _, -1, 0, out _, out _, out _, out _,
+                keepWidthOfUnchangedLines: true);
+        }
+
+        tail.AddRange(pushedRows);
+        int dropped = _screenStore.ReplaceScrollbackFrom(firstRow, tail);
+
+        int kept = Math.Min(firstRow, _scrollbackRenderCache.Count);
+        _scrollbackRenderCache.RemoveRange(kept, _scrollbackRenderCache.Count - kept);
+        foreach (TerminalLine line in tail)
+        {
+            _scrollbackRenderCache.Add(CreateScrollbackSnapshot(line));
+        }
+
+        _scrollbackRenderCache.RemoveRange(0, dropped);
+        _scrollbackCombinedCacheDirty = true;
+    }
+
+    /// <summary>末尾の <paramref name="rows"/> 行を含む、論理行の途中から始まらない位置。</summary>
+    private int FindHistoryTailStart(int rows)
+    {
+        int start = Math.Max(0, _scrollback.Count - rows);
+        while (start > 0 && TerminalReflowCalculator.ContinuesOnNextRow(_scrollback[start - 1]))
+        {
+            start--;
+        }
+
+        return start;
+    }
+
+    private void ReflowPrimaryScreen(int newColumns, int newRows, bool deferHistoryReflow)
     {
         // スクロールバックと画面は別々に折り返し直す。ConPTY の中の conhost が持っているのは画面の行だけで、
         // 幅を変えるとその行だけを折り返し直して上へ寄せる（画面から押し出した行は捨て、広げても戻さない）。
@@ -426,24 +492,6 @@ internal sealed partial class AnsiTerminalBuffer
         // 広げるとスクロールバックの行が画面へ戻って ConPTY の画面と縦にずれ、その後の描き直しが残骸になっていた。
         bool cursorWrapPending = _wrapPending;
         bool savedCursorWrapPending = _savedWrapPending;
-        var oldScrollback = new List<TerminalLine>(_scrollback);
-
-        List<TerminalLine> historyReflowed = TerminalReflowCalculator.ReflowLinesWithWrapState(
-            oldScrollback,
-            newColumns,
-            -1,
-            0,
-            out _,
-            out _,
-            -1,
-            0,
-            out _,
-            out _,
-            out _,
-            out _,
-            _reflowOrigins,
-            keepWidthOfUnchangedLines: true);
-
         int screenLineCount = Math.Max(_cursorRow + 1, FindLastVisibleScreenRow(showCursor: false) + 1);
         var screenSource = new List<TerminalLine>(screenLineCount);
         screenSource.AddRange(_screen.Take(screenLineCount));
@@ -466,16 +514,13 @@ internal sealed partial class AnsiTerminalBuffer
         int contentEnd = Math.Max(cursorRow + 1, FindLastContentRow(screenReflowed) + 1);
         int shift = Math.Min(Math.Max(0, contentEnd - newRows), cursorRow);
 
-        for (int row = 0; row < shift; row++)
-        {
-            historyReflowed.Add(screenReflowed[row]);
-            _reflowOrigins.Add(-1);
-        }
-
-        int historyStart = Math.Max(0, historyReflowed.Count - _screenStore.ScrollbackLimit);
-        List<TerminalLine> history = historyStart == 0
-            ? historyReflowed
-            : historyReflowed.GetRange(historyStart, historyReflowed.Count - historyStart);
+        // 高さだけが変わったのなら、折り返し直してある履歴はそのまま正しい。
+        int historyFrom = !_historyReflowPending && newColumns == _historyColumns
+            ? _scrollback.Count
+            : deferHistoryReflow ? FindHistoryTailStart(Math.Max(newRows, _rows)) : 0;
+        _historyReflowPending = historyFrom > 0 && (_historyReflowPending || newColumns != _historyColumns);
+        _historyColumns = newColumns;
+        ReflowHistory(newColumns, historyFrom, screenReflowed.GetRange(0, shift));
 
         // 上へ寄せる。ConPTY の中の conhost も自分の画面を折り返し直して上へ寄せ、シェル（PSReadLine）はその
         // 位置を前提に描き直す。こちらだけ下へ寄せると行がずれ、広げた後の入力やプロンプトが行の途中に出る。
@@ -486,7 +531,7 @@ internal sealed partial class AnsiTerminalBuffer
             screen[row] = WithColumns(screenReflowed[shift + row], newColumns);
         }
 
-        _screenStore.ApplyReflow(screen, history);
+        _screenStore.ReplaceScreen(screen);
 
         _cursorRow = Math.Clamp(cursorRow - shift, 0, newRows - 1);
         _cursorColumn = Math.Clamp(cursorColumn, 0, newColumns - 1);
@@ -494,7 +539,6 @@ internal sealed partial class AnsiTerminalBuffer
         _savedCursorRow = Math.Clamp(savedCursorRow - shift, 0, newRows - 1);
         _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, newColumns - 1);
         _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
-        RebuildScrollbackRenderCacheAfterReflow(oldScrollback, historyStart);
     }
 
     private static TerminalLine WithColumns(TerminalLine line, int columns)
@@ -511,47 +555,13 @@ internal sealed partial class AnsiTerminalBuffer
         };
         sized.CopyWrapFrom(line);
         Array.Copy(line.Cells, sized.Cells, Math.Min(columns, line.Cells.Length));
-        sized.Images.AddRange(line.Images);
-        return sized;
-    }
-
-    /// <summary>
-    /// 折り返し直しの後のスクロールバックの描画キャッシュ。中身をそのまま運んだ行（<see cref="_reflowOrigins"/>）は
-    /// 元の行のスナップショットが今も正しいので使い回す。幅を変えるたびに全行を作り直すと、引きずりの間じゅう
-    /// 何十 MB も捨てて GC が描画を止めていた。
-    /// </summary>
-    private void RebuildScrollbackRenderCacheAfterReflow(List<TerminalLine> source, int historyStart)
-    {
-        int oldScrollbackCount = _scrollbackRenderCache.Count;
-        TerminalRenderLineSnapshot[] previous = _scrollbackRenderCache.ToArray();
-        _scrollbackRenderCache.Clear();
-        for (int index = 0; index < _scrollback.Count; index++)
+        if (line.HasImages)
         {
-            TerminalLine line = _scrollback[index];
-            int originIndex = historyStart + index;
-            int origin = originIndex < _reflowOrigins.Count ? _reflowOrigins[originIndex] : -1;
-            if (origin >= 0 && origin < oldScrollbackCount && origin < source.Count &&
-                CanReuseSnapshot(source[origin], line, previous[origin]))
-            {
-                _scrollbackRenderCache.Add(previous[origin]);
-                continue;
-            }
-
-            _scrollbackRenderCache.Add(CreateLineSnapshot(line, -1, showCursor: false));
+            sized.Images.AddRange(line.Images);
         }
 
-        _scrollbackCombinedCacheDirty = true;
+        return sized;
     }
-
-    // 運んだ行は元の行と [0, 中身の長さ) が同じで、その後ろは既定の空白。元の行の見えている長さが同じなら
-    // 元の行の後ろも既定の空白だった（色付きの空白なら見えている長さに入る）ので、スナップショットは一致する。
-    private static bool CanReuseSnapshot(TerminalLine original, TerminalLine carried, TerminalRenderLineSnapshot snapshot)
-    {
-        return ReferenceEquals(original, carried) ||
-            (original.LineSize == carried.LineSize &&
-             snapshot.CellLength == TerminalLineSnapshotBuilder.FindVisibleLength(carried, -1));
-    }
-
 
     private void ResizeActiveScreen(int newColumns, int newRows)
     {
@@ -641,6 +651,8 @@ internal sealed partial class AnsiTerminalBuffer
             }
 
             _screenStore.ApplyReflow(screen, history);
+            _historyColumns = _columns;
+            _historyReflowPending = false;
             _cursorRow = Math.Clamp(targetStart + cursorRow - screenStart, 0, _rows - 1);
             _savedCursorRow = Math.Clamp(targetStart + savedCursorRow - screenStart, 0, _rows - 1);
         }
@@ -881,13 +893,17 @@ internal sealed partial class AnsiTerminalBuffer
             _scrollbackCombinedCacheDirty = false;
         }
 
-        return new TerminalRenderSnapshot(_combinedRenderCache, _ambiguousWidthIsWide);
+        // 折り返し直しを待っている履歴の行は今の幅より長いことがある。その長さで横スクロールを出さない。
+        return new TerminalRenderSnapshot(_combinedRenderCache, _ambiguousWidthIsWide,
+            _historyReflowPending ? _columns : int.MaxValue);
     }
 
     public void ClearScrollback()
     {
         _screenStore.ClearScrollback();
         _scrollbackRenderCache.Clear();
+        _historyColumns = _columns;
+        _historyReflowPending = false;
         _renderCacheDirty = true;
         _scrollbackCombinedCacheDirty = true;
     }
@@ -1314,7 +1330,7 @@ internal sealed partial class AnsiTerminalBuffer
         _scrollbackRenderCache.Clear();
         foreach (TerminalLine line in _scrollback)
         {
-            _scrollbackRenderCache.Add(CreateLineSnapshot(line, -1, showCursor: false));
+            _scrollbackRenderCache.Add(CreateScrollbackSnapshot(line));
         }
 
         _scrollbackCombinedCacheDirty = true;
@@ -1356,7 +1372,9 @@ internal sealed partial class AnsiTerminalBuffer
         for (int row = 0; row < _rows; row++)
         {
             int cursorColumn = showCursor && _cursorVisible && row == _cursorRow ? _cursorColumn : -1;
-            _screenRenderCache[row] = CreateLineSnapshot(_screen[row], cursorColumn, showCursor);
+            _screenRenderCache[row] = cursorColumn < 0
+                ? CreateScreenSnapshot(_screen[row])
+                : CreateLineSnapshot(_screen[row], cursorColumn, showCursor);
         }
 
         _screenRenderCacheDirty = false;
@@ -4059,6 +4077,7 @@ internal sealed partial class AnsiTerminalBuffer
     {
         int targetColumns = enable132 ? 132 : 80;
         _columns = Math.Max(targetColumns, MinColumns);
+        _historyReflowPending = _historyReflowPending || _scrollback.Count > 0;
         _screenStore.ReplaceScreen(TerminalReflowCalculator.ResizeScreenBuffer(
             _screen,
             _rows,
@@ -4771,7 +4790,7 @@ internal sealed partial class AnsiTerminalBuffer
 
         for (int index = expectedPreviousCount; index < newCount; index++)
         {
-            _scrollbackRenderCache.Add(CreateLineSnapshot(_scrollback[index], -1, showCursor: false));
+            _scrollbackRenderCache.Add(CreateScrollbackSnapshot(_scrollback[index]));
         }
 
         _scrollbackCombinedCacheDirty = true;
@@ -4837,19 +4856,15 @@ internal sealed partial class AnsiTerminalBuffer
 
     private static bool IsLineBlank(TerminalLine line)
     {
-        if (line.Images.Count > 0)
+        if (line.HasImages)
         {
             return false;
         }
 
-        foreach (TerminalCell cell in line.Cells)
+        foreach (ref readonly TerminalCell cell in line.Cells.AsSpan())
         {
-            if ((!cell.IsContinuation && cell.Text != " ") || cell.Style != TerminalStyle.Default)
-            {
-                return false;
-            }
-
-            if (cell.Hyperlink is not null)
+            if ((!cell.IsContinuation && cell.TextId != TerminalCellText.SpaceId) ||
+                cell.StyleId != 0 || cell.HyperlinkNumber != 0)
             {
                 return false;
             }
@@ -4886,6 +4901,57 @@ internal sealed partial class AnsiTerminalBuffer
             _cursorAccent,
             _resolvePlaceholder ??= ResolvePlaceholder);
     }
+
+    /// <summary>
+    /// スクロールバックの行のスナップショット。文字の並び（<see cref="TerminalRenderLineSnapshot.Segments"/>）は
+    /// 初めて読まれるときに作る：1 万行のうち描かれるのは見えている数十行だけで、画面の無い常駐ホストでは 1 行も
+    /// 読まれない。スクロールバックに入った行は書き換えられないので、後から作っても同じになる。画像の目印のある行だけは、
+    /// 画像がその後消えうるのでその場で作る。
+    /// </summary>
+    private TerminalRenderLineSnapshot CreateScrollbackSnapshot(TerminalLine line)
+    {
+        if (TerminalCellText.AnyImagePlaceholder && HasPlaceholder(line))
+        {
+            return CreateLineSnapshot(line, -1, showCursor: false);
+        }
+
+        line.ForgetScreenSnapshot();
+        return new TerminalRenderLineSnapshot(line, CurrentRenderPalette());
+    }
+
+    /// <summary>
+    /// 画面の行のスナップショット。前に描いたときからマスが 1 つも変わっていない行は前のものを返す：1 文字の打鍵でも
+    /// 画面の全行を作り直していて、1 フレームの大半を占めていた。
+    /// </summary>
+    private TerminalRenderLineSnapshot CreateScreenSnapshot(TerminalLine line)
+    {
+        TerminalRenderPalette palette = CurrentRenderPalette();
+        if (line.TryGetScreenSnapshot(palette, out TerminalRenderLineSnapshot snapshot))
+        {
+            return snapshot;
+        }
+
+        snapshot = CreateLineSnapshot(line, -1, showCursor: false);
+        // 画像は行の外（預かっている画像・配置）が変わっても見え方が変わるので覚えない。
+        if (!line.HasImages && !(TerminalCellText.AnyImagePlaceholder && HasPlaceholder(line)))
+        {
+            line.RememberScreenSnapshot(palette, snapshot);
+        }
+
+        return snapshot;
+    }
+
+    private TerminalRenderPalette CurrentRenderPalette()
+    {
+        if (_renderPalette is null || !_renderPalette.Matches(_screenReverse, _defaultForeground, _defaultBackground, _cursorAccent))
+        {
+            _renderPalette = new TerminalRenderPalette(_screenReverse, _defaultForeground, _defaultBackground, _cursorAccent);
+        }
+
+        return _renderPalette;
+    }
+
+    private TerminalRenderPalette? _renderPalette;
 
     private Func<KittyPlaceholder.Position, TerminalImage?>? _resolvePlaceholder;
 
@@ -5049,29 +5115,75 @@ internal sealed partial class AnsiTerminalBuffer
 
     internal readonly record struct TerminalRenderSnapshot(
         TerminalRenderLineSnapshot[] Lines,
-        bool AmbiguousWidthIsWide = false);
+        bool AmbiguousWidthIsWide = false,
+        int MaxCellLength = int.MaxValue);
 
-    internal readonly record struct TerminalRenderLineSnapshot(
-        int CellLength,
-        TerminalRenderSegmentSnapshot[] Segments,
-        TerminalLineSize LineSize = TerminalLineSize.SingleWidth,
-        TerminalImage[]? Images = null)
+    /// <summary>行の文字の並びを作るときの既定の色。変わったら作り直す（同じ色の間は同じインスタンス）。</summary>
+    internal sealed record TerminalRenderPalette(bool ScreenReverse, Color Foreground, Color Background, Color CursorAccent)
     {
+        public bool Matches(bool screenReverse, Color foreground, Color background, Color cursorAccent) =>
+            ScreenReverse == screenReverse && Foreground == foreground && Background == background && CursorAccent == cursorAccent;
+    }
+
+    internal readonly record struct TerminalRenderLineSnapshot
+    {
+        // 文字の並びそのもの（TerminalRenderSegmentSnapshot[]）か、まだ作っていないスクロールバックの行（TerminalLine）。
+        private readonly object _source;
+        private readonly TerminalRenderPalette? _palette;
+
+        public TerminalRenderLineSnapshot(
+            int CellLength,
+            TerminalRenderSegmentSnapshot[] Segments,
+            TerminalLineSize LineSize = TerminalLineSize.SingleWidth,
+            TerminalImage[]? Images = null)
+        {
+            this.CellLength = CellLength;
+            _source = Segments;
+            this.LineSize = LineSize;
+            this.Images = Images;
+        }
+
+        /// <summary>もう書き換わらない行（スクロールバック）のスナップショット。文字の並びは読まれるまで作らない。</summary>
+        public TerminalRenderLineSnapshot(TerminalLine line, TerminalRenderPalette palette)
+        {
+            CellLength = TerminalLineSnapshotBuilder.FindVisibleLength(line, -1);
+            _source = line;
+            _palette = palette;
+            LineSize = line.LineSize;
+            Images = line.HasImages ? line.Images.ToArray() : null;
+        }
+
+        public int CellLength { get; init; }
+        public TerminalLineSize LineSize { get; init; }
+        public TerminalImage[]? Images { get; init; }
+
+        public TerminalRenderSegmentSnapshot[] Segments
+        {
+            get => _source as TerminalRenderSegmentSnapshot[] ?? ((TerminalLine)_source).GetRenderSegments(_palette!);
+            init => _source = value;
+        }
+
         public bool ContentEquals(TerminalRenderLineSnapshot other)
         {
             if (CellLength != other.CellLength ||
-                LineSize != other.LineSize ||
-                Segments.Length != other.Segments.Length)
+                LineSize != other.LineSize)
             {
                 return false;
             }
 
-            // Scrollback rows keep their segment array for life, so a moved row is settled here.
-            if (!ReferenceEquals(Segments, other.Segments))
+            // The same scrollback row under the same colours is settled here, wherever it moved to.
+            if (!ReferenceEquals(_source, other._source) || !ReferenceEquals(_palette, other._palette))
             {
-                for (int index = 0; index < Segments.Length; index++)
+                TerminalRenderSegmentSnapshot[] left = Segments;
+                TerminalRenderSegmentSnapshot[] right = other.Segments;
+                if (left.Length != right.Length)
                 {
-                    if (Segments[index] != other.Segments[index])
+                    return false;
+                }
+
+                for (int index = 0; index < left.Length; index++)
+                {
+                    if (left[index] != right[index])
                     {
                         return false;
                     }

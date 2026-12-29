@@ -24,6 +24,10 @@ internal static class TerminalCellText
     // 読む側は鍵を取らない：番号は配列に書いてから配られるので、番号を持っている読み手には必ず見える。
     private static volatile string[] s_clusters = new string[64];
     private static int s_clusterCount;
+    private static volatile bool s_anyImagePlaceholder;
+
+    /// <summary>画像の目印（<see cref="KittyPlaceholder"/>）が一度でも載ったか。無いうちは行を 1 マスずつ調べなくてよい。</summary>
+    public static bool AnyImagePlaceholder => s_anyImagePlaceholder;
 
     /// <summary>The space every blank cell holds, as an id (compare ids instead of strings).</summary>
     public const int SpaceId = SingleCharBase + ' ';
@@ -67,6 +71,7 @@ internal static class TerminalCellText
             }
 
             asString ??= text.ToString();
+            s_anyImagePlaceholder |= KittyPlaceholder.IsPlaceholder(asString);
             string[] clusters = s_clusters;
             if (s_clusterCount == clusters.Length)
             {

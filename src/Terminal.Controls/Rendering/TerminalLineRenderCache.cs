@@ -63,7 +63,11 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         ArgumentNullException.ThrowIfNull(lines);
 
         bool reuse = ambiguousAsWide == _ambiguousAsWide && _cache.Count > 0;
-        int maxCellLength = lines.Length == 0 ? 0 : lines.Max(static line => line.CellLength);
+        int maxCellLength = 0;
+        foreach (ref readonly AnsiTerminalBuffer.TerminalRenderLineSnapshot line in lines.AsSpan())
+        {
+            maxCellLength = Math.Max(maxCellLength, line.CellLength);
+        }
 
         _snapshot = lines;
         _ambiguousAsWide = ambiguousAsWide;

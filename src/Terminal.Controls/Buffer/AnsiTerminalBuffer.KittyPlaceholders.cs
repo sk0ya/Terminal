@@ -126,7 +126,7 @@ internal sealed partial class AnsiTerminalBuffer
 
     private static bool HasPlaceholder(TerminalLine line)
     {
-        foreach (TerminalCell cell in line.Cells)
+        foreach (ref readonly TerminalCell cell in line.Cells.AsSpan())
         {
             if (cell.IsImagePlaceholder)
             {

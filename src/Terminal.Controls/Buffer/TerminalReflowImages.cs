@@ -16,6 +16,11 @@ internal static class TerminalReflowImages
         int lineStartOffset,
         List<(int Offset, TerminalImage Image)> images)
     {
+        if (!line.HasImages)
+        {
+            return;
+        }
+
         foreach (TerminalImage image in line.Images)
         {
             int column = Math.Clamp(image.Column, 0, Math.Max(0, line.Cells.Length - 1));
@@ -61,6 +66,11 @@ internal static class TerminalReflowImages
         int length,
         List<(int Offset, TerminalImage Image)> images)
     {
+        if (!line.HasImages)
+        {
+            return;
+        }
+
         foreach (TerminalImage image in line.Images)
         {
             int anchor = Math.Clamp(image.Column, 0, Math.Max(0, line.Cells.Length - 1));
@@ -121,6 +131,11 @@ internal static class TerminalReflowImages
     /// <summary>Copies images for a plain (non-reflowing) resize, clamping anchors to the new width.</summary>
     public static void CopyClamped(TerminalLine source, TerminalLine target, int targetColumns)
     {
+        if (!source.HasImages)
+        {
+            return;
+        }
+
         foreach (TerminalImage image in source.Images)
         {
             target.Images.Add(image with { Column = ClampColumn(image.Column, targetColumns) });

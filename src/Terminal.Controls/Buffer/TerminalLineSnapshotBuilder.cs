@@ -39,7 +39,7 @@ internal static class TerminalLineSnapshotBuilder
                 0,
                 [],
                 line.LineSize,
-                line.Images.ToArray());
+                line.HasImages ? line.Images.ToArray() : []);
         }
 
         // スナップショットは折り返し直しのたびにスクロールバックの行数ぶん作るので、作業用の入れ物は使い回す。
@@ -99,7 +99,7 @@ internal static class TerminalLineSnapshotBuilder
             visibleLength,
             segments.ToArray(),
             line.LineSize,
-            tiles is null ? line.Images.ToArray() : [.. line.Images, .. tiles]);
+            tiles is null ? (line.HasImages ? line.Images.ToArray() : []) : [.. line.Images, .. tiles]);
     }
 
     /// <summary>左の目印の続きなら 1 枚の横長の切れ端にまとめる（マスごとに描かない）。</summary>
@@ -122,12 +122,12 @@ internal static class TerminalLineSnapshotBuilder
     {
         for (int column = line.Cells.Length - 1; column >= 0; column--)
         {
-            TerminalCell cell = line.Cells[column];
+            ref readonly TerminalCell cell = ref line.Cells[column];
             if (column == cursorColumn ||
                 cell.IsContinuation ||
-                cell.Text != " " ||
-                cell.Style != TerminalStyle.Default ||
-                cell.Hyperlink is not null)
+                cell.TextId != TerminalCellText.SpaceId ||
+                cell.StyleId != 0 ||
+                cell.HyperlinkNumber != 0)
             {
                 return column + 1;
             }

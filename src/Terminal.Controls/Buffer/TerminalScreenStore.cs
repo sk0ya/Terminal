@@ -72,6 +72,19 @@ internal sealed class TerminalScreenStore
         NumberingGeneration++;
     }
 
+    /// <summary>Replaces the scrollback from <paramref name="firstRow"/> on with rewrapped rows and trims
+    /// the head to the limit; the rows above stay as they are. Answers how many rows were trimmed.
+    /// The numbering is rebuilt (see <see cref="NumberingGeneration"/>).</summary>
+    public int ReplaceScrollbackFrom(int firstRow, List<TerminalLine> tail)
+    {
+        Scrollback.RemoveRange(firstRow, Scrollback.Count - firstRow);
+        Scrollback.AddRange(tail);
+        int overflow = Math.Max(0, Scrollback.Count - _scrollbackLimit);
+        Scrollback.RemoveRange(0, overflow);
+        NumberingGeneration++;
+        return overflow;
+    }
+
     /// <summary>Lines removed by scrollback clears so far. Like <see cref="EvictedLineCount"/>, every
     /// absolute line below them moved up by this much.</summary>
     public long ClearedLineCount { get; private set; }
@@ -414,7 +427,7 @@ internal sealed class TerminalScreenStore
             }
 
             line.IsWrapped = false;
-            line.Images.Clear();
+            if (line.HasImages) line.Images.Clear();
         }
     }
 
@@ -422,7 +435,7 @@ internal sealed class TerminalScreenStore
     {
         foreach (TerminalLine line in Screen)
         {
-            line.Images.Clear();
+            if (line.HasImages) line.Images.Clear();
         }
     }
 
@@ -431,7 +444,7 @@ internal sealed class TerminalScreenStore
     {
         if ((uint)row < (uint)Screen.Count)
         {
-            Screen[row].Images.Clear();
+            if (Screen[row].HasImages) Screen[row].Images.Clear();
         }
     }
 
@@ -446,7 +459,7 @@ internal sealed class TerminalScreenStore
             return;
         }
 
-        Screen[row].Images.RemoveAll(
+        if (Screen[row].HasImages) Screen[row].Images.RemoveAll(
             image => image.Column >= fromColumn && image.Column < toColumnExclusive);
     }
 
@@ -454,7 +467,7 @@ internal sealed class TerminalScreenStore
     {
         foreach (TerminalLine line in Screen)
         {
-            line.Images.RemoveAll(image => predicate(image));
+            if (line.HasImages) line.Images.RemoveAll(image => predicate(image));
         }
     }
 
@@ -585,7 +598,7 @@ internal sealed class TerminalScreenStore
     {
         var clone = new TerminalLine(line.Cells.Length, TerminalStyle.Default);
         Array.Copy(line.Cells, clone.Cells, line.Cells.Length);
-        clone.Images.AddRange(line.Images);
+        if (line.HasImages) clone.Images.AddRange(line.Images);
         clone.CopyWrapFrom(line);
         clone.LineSize = line.LineSize;
         clone.WrittenAtUtcTicks = line.WrittenAtUtcTicks;

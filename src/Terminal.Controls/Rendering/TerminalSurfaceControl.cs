@@ -424,7 +424,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // lightweight value snapshots, so no LineLayout has to be built here. Layouts are produced
         // on demand by the cache when OnRender / selection / search ask for a specific line.
         _ambiguousAsWide = snapshot.AmbiguousWidthIsWide;
-        _maxCellLength = _lines.SetSnapshot(snapshot.Lines, snapshot.AmbiguousWidthIsWide);
+        _maxCellLength = Math.Min(_lines.SetSnapshot(snapshot.Lines, snapshot.AmbiguousWidthIsWide), snapshot.MaxCellLength);
 
         _imageLineIndices.Clear();
         for (int index = 0; index < snapshot.Lines.Length; index++)

@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Terminal.Controls\Terminal.Controls.csproj" />
+    <ProjectReference Include="..\..\src\Terminal.Core\Terminal.Core.csproj" />
   </ItemGroup>
 </Project>

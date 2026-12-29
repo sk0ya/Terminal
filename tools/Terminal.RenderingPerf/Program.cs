@@ -12,6 +12,13 @@ if (args.Contains("surface"))
     return;
 }
 
+if (args.FirstOrDefault() is "resize" or "startup")
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    TabViewBenchmark.Run(args[0]);
+    return;
+}
+
 const int lineCount = 100_000;
 const int iterations = 500;
 var segment = new AnsiTerminalBuffer.TerminalRenderSegmentSnapshot(

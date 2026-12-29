@@ -53,6 +53,8 @@ public partial class TerminalTabView : UserControl
     private readonly DispatcherTimer _renderThrottleTimer = new(DispatcherPriority.Background);
     // Normal, not Background: a busy UI (streaming output, other panes) starved the tick well past the
     // timeout, so a frame whose end never arrived stayed off screen for longer than 250ms.
+    // 大きさの変化が止まったら、後回しにした履歴の折り返し直しを済ませる。
+    private readonly DispatcherTimer _historyReflowTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer _synchronizedUpdateWatchdogTimer = new(DispatcherPriority.Normal);
     private readonly DispatcherTimer _toastDismissTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _commandOutputSettleTimer = new(DispatcherPriority.Background) { Interval = TerminalCommandOutputCoordinator.SettleDelay };
@@ -298,6 +300,7 @@ public partial class TerminalTabView : UserControl
         _synchronizedUpdateWatchdogTimer.Interval = SynchronizedUpdateRenderTimeout;
         _synchronizedUpdateWatchdogTimer.Tick += SynchronizedUpdateWatchdogTimer_Tick;
         _toastDismissTimer.Tick += ToastDismissTimer_Tick;
+        _historyReflowTimer.Tick += (_, _) => CompleteHistoryReflow();
         _commandOutputSettleTimer.Tick += CommandOutputSettleTimer_Tick;
 
         TerminalOutput.HyperlinkActivated += TerminalOutput_HyperlinkActivated;
@@ -1023,7 +1026,14 @@ public partial class TerminalTabView : UserControl
         if (viewChanged)
         {
             ExitCopyMode(); // 折り返しが変わると、凍らせた画面の行はもう無い
-            RenumberOutputTaps(() => _terminalBuffer.Resize(columns, rows));
+            // 末尾を見ている間は、履歴の折り返し直しを手が止まるまで待つ。履歴を読んでいるときは見えている行なので待たない。
+            RenumberOutputTaps(() => _terminalBuffer.Resize(columns, rows, deferHistoryReflow: _viewportState.FollowOutput));
+            _historyReflowTimer.Stop();
+            if (_terminalBuffer.IsHistoryReflowPending)
+            {
+                _historyReflowTimer.Start();
+            }
+
             RequestDocumentRender(immediate: renderNow);
         }
 
@@ -1033,6 +1043,24 @@ public partial class TerminalTabView : UserControl
         {
             UpdateTerminalChrome();
         }
+    }
+
+    private void CompleteHistoryReflow()
+    {
+        _historyReflowTimer.Stop();
+        if (!_terminalBuffer.IsHistoryReflowPending || _terminalBuffer.IsAlternateScreenActive)
+        {
+            return;
+        }
+
+        if (IsCopyModeActive)
+        {
+            _historyReflowTimer.Start(); // 凍らせた画面を見ている間は行を動かさない
+            return;
+        }
+
+        RenumberOutputTaps(() => _terminalBuffer.CompleteHistoryReflow());
+        RequestDocumentRender();
     }
 
     /// <summary>
@@ -1887,6 +1915,12 @@ public partial class TerminalTabView : UserControl
         finally
         {
             _renderCoordinator.EndRender(DateTime.UtcNow);
+            // 代替画面に入っている間に見送った分は、主画面に戻って描いたところで拾い直す。
+            if (_terminalBuffer.IsHistoryReflowPending && !isAlternateScreenActive && !_historyReflowTimer.IsEnabled)
+            {
+                _historyReflowTimer.Start();
+            }
+
             TerminalLatencyTrace.Write(this, "rendered");
         }
     }

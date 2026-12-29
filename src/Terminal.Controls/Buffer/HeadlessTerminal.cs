@@ -60,7 +60,7 @@ public sealed class HeadlessTerminal
         SyncMarks();
         if (_marks.Count == 0 && _deferredReflowMarks is null)
         {
-            _buffer.Resize(columns, rows);
+            _buffer.Resize(columns, rows, deferHistoryReflow: true);
             _marksRemovedHead = _buffer.RemovedHeadLineCount;
             return;
         }
@@ -83,19 +83,41 @@ public sealed class HeadlessTerminal
 
         List<(TerminalShellMark Mark, int Logical)> logicalMarks = ToLogicalMarks();
         long removedBefore = _buffer.RemovedHeadLineCount;
-        _buffer.Resize(columns, rows);
+        // Nobody looks at the scrollback here until a snapshot is asked for, so a view dragging its
+        // edge costs this side one screen per step instead of the whole scrollback.
+        _buffer.Resize(columns, rows, deferHistoryReflow: true);
+        ApplyLogicalMarks(logicalMarks, removedBefore);
+    }
+
+    /// <summary>Rewraps the scrollback rows that <see cref="Resize"/> put off, carrying the marks along.</summary>
+    private void CompleteHistoryReflow()
+    {
+        if (!_buffer.IsHistoryReflowPending || _buffer.IsAlternateScreenActive)
+        {
+            return;
+        }
+
+        SyncMarks();
+        List<(TerminalShellMark Mark, int Logical)> logicalMarks = ToLogicalMarks();
+        long removedBefore = _buffer.RemovedHeadLineCount;
+        _buffer.CompleteHistoryReflow();
         ApplyLogicalMarks(logicalMarks, removedBefore);
     }
 
     /// <summary>The whole state as a VT stream, bracketed so the reader knows it is a redraw.</summary>
     public string CreateVtSnapshot()
     {
+        CompleteHistoryReflow();
         SyncMarks();
         return _buffer.CreateVtSnapshot(_marks, CurrentDirectory, HistoryPath, _runningCommandLine);
     }
 
     /// <summary>Plain text of the scrollback and screen (for tests and diagnostics).</summary>
-    public string CreatePlainTextSnapshot() => _buffer.CreatePlainTextSnapshot();
+    public string CreatePlainTextSnapshot()
+    {
+        CompleteHistoryReflow();
+        return _buffer.CreatePlainTextSnapshot();
+    }
 
     private void OnShellCommandZone(object? sender, ShellCommandZoneEventArgs e)
     {

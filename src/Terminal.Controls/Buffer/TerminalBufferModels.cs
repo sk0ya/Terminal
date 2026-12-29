@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 
 namespace Terminal.Buffer;
@@ -19,14 +20,67 @@ internal sealed class TerminalLine
     }
 
     public TerminalCell[] Cells { get; }
-    public List<TerminalImage> Images { get; } = [];
+    // ほとんどの行に画像は無いので、行ごとに空の一覧を持たない。
+    public List<TerminalImage> Images => _images ??= [];
+    public bool HasImages => _images is { Count: > 0 };
+    private List<TerminalImage>? _images;
+
+    private AnsiTerminalBuffer.TerminalRenderSegmentSnapshot[]? _renderSegments;
+    private AnsiTerminalBuffer.TerminalRenderPalette? _renderSegmentsPalette;
+
+    /// <summary>描く文字の並びを作って覚える。もう書き換わらない行（スクロールバック）でだけ呼ぶ。</summary>
+    internal AnsiTerminalBuffer.TerminalRenderSegmentSnapshot[] GetRenderSegments(AnsiTerminalBuffer.TerminalRenderPalette palette)
+    {
+        if (_renderSegments is null || !ReferenceEquals(_renderSegmentsPalette, palette))
+        {
+            _renderSegments = TerminalLineSnapshotBuilder.CreateSnapshot(
+                this, -1, showCursor: false, palette.ScreenReverse, palette.Foreground, palette.Background, palette.CursorAccent).Segments;
+            _renderSegmentsPalette = palette;
+        }
+
+        return _renderSegments;
+    }
+
+    // 画面の行を最後に描いたときのマスの写しと、そのときのスナップショット。
+    private TerminalCell[]? _drawnCells;
+    private AnsiTerminalBuffer.TerminalRenderLineSnapshot _drawnSnapshot;
+    private AnsiTerminalBuffer.TerminalRenderPalette? _drawnPalette;
+
+    /// <summary>前に描いたときから何も変わっていなければ、そのときのスナップショットを返す。</summary>
+    internal bool TryGetScreenSnapshot(
+        AnsiTerminalBuffer.TerminalRenderPalette palette,
+        out AnsiTerminalBuffer.TerminalRenderLineSnapshot snapshot)
+    {
+        snapshot = _drawnSnapshot;
+        return _drawnPalette is not null && ReferenceEquals(_drawnPalette, palette) && !HasImages &&
+            snapshot.LineSize == LineSize &&
+            MemoryMarshal.AsBytes(_drawnCells.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(Cells.AsSpan()));
+    }
+
+    internal void RememberScreenSnapshot(
+        AnsiTerminalBuffer.TerminalRenderPalette palette,
+        AnsiTerminalBuffer.TerminalRenderLineSnapshot snapshot)
+    {
+        _drawnCells ??= new TerminalCell[Cells.Length];
+        Cells.CopyTo(_drawnCells, 0);
+        _drawnSnapshot = snapshot;
+        _drawnPalette = palette;
+    }
+
+    /// <summary>画面を離れた行はマスの写しを持ち続けない（1 万行ぶんになる）。</summary>
+    internal void ForgetScreenSnapshot()
+    {
+        _drawnCells = null;
+        _drawnSnapshot = default;
+        _drawnPalette = null;
+    }
 
     /// <summary>Blanks this line for reuse as a new row (a row scrolled off a screen that keeps no
     /// scrollback), instead of allocating a fresh cell array for every scrolled row.</summary>
     public void Reset(TerminalStyle blankStyle)
     {
         Array.Fill(Cells, TerminalCell.CreateBlank(blankStyle));
-        Images.Clear();
+        _images?.Clear();
         IsWrapped = false;
         LineSize = TerminalLineSize.SingleWidth;
         WrittenAtUtcTicks = 0;
