@@ -12,6 +12,13 @@ if (args.Contains("surface"))
     return;
 }
 
+if (args.Contains("shell"))
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    ShellBenchmark.Run();
+    return;
+}
+
 if (args.FirstOrDefault() is "resize" or "startup")
 {
     Console.OutputEncoding = System.Text.Encoding.UTF8;
