@@ -67,11 +67,15 @@ internal sealed class TerminalViewportCoordinator(
     /// must land on the cursor rather than leave the old output on screen.</summary>
     public void ResumeFollowing() => FollowOutput = true;
 
+    /// <summary>Where the view goes after a render. <paramref name="readingOffset"/> is where the line that was at the
+    /// top is now: a view that is not following stays on it, however much output arrived below. Without it (the
+    /// line numbering was rebuilt) the distance from the bottom is kept instead.</summary>
     public double ResolveRestoredVerticalOffset(
         bool isAlternateScreenActive,
         double preservedDistanceFromBottom,
         double extentHeight,
-        double viewportHeight)
+        double viewportHeight,
+        double? readingOffset = null)
     {
         if (isAlternateScreenActive)
         {
@@ -86,6 +90,6 @@ internal sealed class TerminalViewportCoordinator(
             return maxOffset;
         }
 
-        return Math.Max(0, maxOffset - preservedDistanceFromBottom);
+        return Math.Clamp(readingOffset ?? maxOffset - preservedDistanceFromBottom, 0, maxOffset);
     }
 }

@@ -89,7 +89,9 @@ public sealed class TerminalMouseCoordinatorTests
     public void SmallWheelDeltasReportOncePerFullNotch()
     {
         TerminalMouseState state = State(encoding: TerminalMouseEncoding.Sgr);
-        for (int i = 0; i < 3; i++)
+        // The first one answers at once; the rest of its notch adds nothing.
+        Assert.Equal("\u001b[<64;8;9M", Text(_coordinator.ResolveWheel(state, 30, 8, 9)));
+        for (int i = 0; i < 6; i++)
         {
             TerminalMouseAction partial = _coordinator.ResolveWheel(state, 30, 8, 9);
             Assert.True(partial.Handled);

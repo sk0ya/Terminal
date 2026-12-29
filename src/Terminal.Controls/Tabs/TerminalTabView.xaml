@@ -287,6 +287,7 @@
             <Grid x:Name="TerminalViewportHost"
                   Background="#0E0C0A"
                   ClipToBounds="True"
+                  PreviewMouseWheel="TerminalViewport_PreviewMouseWheel"
                   SizeChanged="OnTerminalOutputSizeChanged">
                 <ScrollViewer x:Name="TerminalScrollHost"
                               Margin="0"
@@ -314,7 +315,6 @@
                                                   PreviewMouseDown="TerminalOutput_PreviewMouseDown"
                                                   PreviewMouseUp="TerminalOutput_PreviewMouseUp"
                                                   PreviewMouseMove="TerminalOutput_PreviewMouseMove"
-                                                  PreviewMouseWheel="TerminalOutput_PreviewMouseWheel"
                                                   ContextMenuOpening="TerminalOutput_ContextMenuOpening"
                                                   LostMouseCapture="TerminalOutput_LostMouseCapture"
                                                   GotKeyboardFocus="TerminalOutput_GotKeyboardFocus"

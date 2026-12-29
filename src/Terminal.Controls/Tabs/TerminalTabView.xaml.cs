@@ -643,12 +643,16 @@ public partial class TerminalTabView : UserControl
             (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
     }
 
-    private void TerminalOutput_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    // On the whole viewport, not just the text: the pinned command line and the scrollbar scroll the same way.
+    private void TerminalViewport_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         // The ScrollViewer would move a full notch for every event, however small its delta, so it never gets to see one.
         if (IsCopyModeActive || !TrySendMouseWheelEvent(e))
         {
             TerminalOutput.ScrollByWheel(e.Delta);
+            // Now, not when the ScrollViewer reports it on its next layout: output rendered in between would still
+            // be following the bottom and undo the scroll.
+            UpdateFollowOutputState();
         }
 
         e.Handled = true;
@@ -1858,6 +1862,7 @@ public partial class TerminalTabView : UserControl
         UpdateTerminalSurfaceViewportFloor();
         ApplyAlternateScreenViewportMode(isAlternateScreenActive);
         double preservedDistanceFromBottom = isAlternateScreenActive ? 0 : GetDistanceFromBottom();
+        ReadingPosition reading = CaptureReadingPosition();
         if (!_renderCoordinator.TryBeginRender())
         {
             RequestDocumentRender();
@@ -1873,7 +1878,7 @@ public partial class TerminalTabView : UserControl
             // IME composition window is anchored to the post-scroll content position. The
             // ScrollViewer's VerticalOffset is still stale until its deferred scroll lands, so the
             // resolved target offset is threaded into the proxy layout explicitly.
-            double restoredVerticalOffset = RestoreTerminalViewport(preservedDistanceFromBottom);
+            double restoredVerticalOffset = RestoreTerminalViewport(preservedDistanceFromBottom, reading);
             UpdateInputProxyPosition(restoredVerticalOffset);
             UpdateWindowTitle();
             UpdateFindMatchCount();
@@ -2461,10 +2466,43 @@ public partial class TerminalTabView : UserControl
     {
         return Math.Max(
             0,
-            TerminalScrollHost.ExtentHeight - TerminalScrollHost.VerticalOffset - TerminalScrollHost.ViewportHeight);
+            TerminalOutput.ExtentHeight - TerminalOutput.VerticalOffset - TerminalOutput.ViewportHeight);
     }
 
-    private double RestoreTerminalViewport(double preservedDistanceFromBottom)
+    /// <summary>The buffer line at the top of the view, and how far into it the view starts.</summary>
+    private readonly record struct ReadingPosition(int BufferLine, double Within);
+
+    // Line 0 as numbered at the last render, which is what the surface still shows when the next one begins.
+    private TerminalLineMark _renderedLineOrigin;
+
+    /// <summary>Read before the surface and the folds take the new frame: both still describe the old one.</summary>
+    private ReadingPosition CaptureReadingPosition()
+    {
+        double charHeight = Math.Max(MeasureCharacterCell().Height, 1.0);
+        int displayLine = (int)((TerminalOutput.VerticalOffset + 0.01) / charHeight);
+        return new(DisplayToBufferLine(displayLine), TerminalOutput.VerticalOffset - (displayLine * charHeight));
+    }
+
+    /// <summary>Where that line is in the new frame; null when the numbering was rebuilt (reflow, scrollback clear).</summary>
+    private double? ResolveReadingOffset(ReadingPosition reading)
+    {
+        if (_renderedLineOrigin.Generation != _terminalBuffer.NumberingGeneration)
+        {
+            return null;
+        }
+
+        // A line the full scrollback has dropped leaves the view at the oldest one kept.
+        long dropped = _terminalBuffer.MarkAbsoluteLine(0).EvictedLineCount - _renderedLineOrigin.EvictedLineCount;
+        if (dropped > reading.BufferLine)
+        {
+            return 0;
+        }
+
+        double charHeight = Math.Max(MeasureCharacterCell().Height, 1.0);
+        return (BufferToDisplayLine((int)(reading.BufferLine - dropped)) * charHeight) + reading.Within;
+    }
+
+    private double RestoreTerminalViewport(double preservedDistanceFromBottom, ReadingPosition reading)
     {
         bool isAlternateScreenActive = _terminalBuffer.IsAlternateScreenActive;
         // Read the surface's freshly-updated extent/viewport rather than the ScrollViewer's.
@@ -2478,7 +2516,9 @@ public partial class TerminalTabView : UserControl
             isAlternateScreenActive,
             preservedDistanceFromBottom,
             TerminalOutput.ExtentHeight,
-            TerminalOutput.ViewportHeight);
+            TerminalOutput.ViewportHeight,
+            ResolveReadingOffset(reading));
+        _renderedLineOrigin = _terminalBuffer.MarkAbsoluteLine(0);
         // Set it on the surface itself, not through the ScrollViewer: the ScrollViewer queues the
         // scroll and applies it on a later layout pass, so a render inside a resize (reflow adds a
         // row, the offset still points at the old bottom) was drawn one frame off and then jumped.
