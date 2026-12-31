@@ -75,13 +75,8 @@ internal static class TerminalHintFinder
         found.Sort((a, b) => a.LineIndex != b.LineIndex ? b.LineIndex.CompareTo(a.LineIndex) : b.Start.CompareTo(a.Start));
         // The same file at two positions is two targets: opening them goes to different places.
         var unique = found.Select(f => (f.Text, f.OpenTarget)).Distinct().ToList();
-        IReadOnlyList<string> labels = CreateLabels(unique.Count);
-        var labelByTarget = new Dictionary<(string, string?), string>();
-        for (int index = 0; index < labels.Count; index++)
-        {
-            labelByTarget[unique[index]] = labels[index];
-        }
-
+        Dictionary<(string, string?), string> labelByTarget =
+            unique.Zip(CreateLabels(unique.Count)).ToDictionary(pair => pair.First, pair => pair.Second);
         return found
             .Where(f => labelByTarget.ContainsKey((f.Text, f.OpenTarget)))
             .Select(f => new TerminalHint(f.LineIndex, f.Start, f.Text.Length, f.Text, labelByTarget[(f.Text, f.OpenTarget)], f.OpenTarget))
@@ -117,34 +112,9 @@ internal static class TerminalHintFinder
     /// <paramref name="count"/> prefix-free labels: single letters while they suffice, otherwise all
     /// two-letter labels (so no label is a prefix of another). At most 26×26.
     /// </summary>
-    public static IReadOnlyList<string> CreateLabels(int count)
-    {
-        if (count <= 0)
-        {
-            return [];
-        }
-
-        if (count <= Alphabet.Length)
-        {
-            return Alphabet.Take(count).Select(c => c.ToString()).ToList();
-        }
-
-        var labels = new List<string>(Math.Min(count, Alphabet.Length * Alphabet.Length));
-        foreach (char first in Alphabet)
-        {
-            foreach (char second in Alphabet)
-            {
-                if (labels.Count == count)
-                {
-                    return labels;
-                }
-
-                labels.Add(string.Concat(first, second));
-            }
-        }
-
-        return labels;
-    }
+    public static IReadOnlyList<string> CreateLabels(int count) => count <= Alphabet.Length
+        ? [.. Alphabet.Take(count).Select(letter => letter.ToString())]
+        : [.. (from first in Alphabet from second in Alphabet select string.Concat(first, second)).Take(count)];
 }
 
 /// <summary>What a key press in hint mode does.</summary>
@@ -167,15 +137,8 @@ internal enum TerminalHintKeyResult
 }
 
 /// <summary>The typed-label state of hint mode.</summary>
-internal sealed class TerminalHintSelection
+internal sealed class TerminalHintSelection(IReadOnlyList<TerminalHint> hints)
 {
-    private readonly IReadOnlyList<TerminalHint> _hints;
-
-    public TerminalHintSelection(IReadOnlyList<TerminalHint> hints)
-    {
-        _hints = hints;
-    }
-
     public string Typed { get; private set; } = string.Empty;
 
     public TerminalHint? Chosen { get; private set; }
@@ -195,7 +158,7 @@ internal sealed class TerminalHintSelection
         Candidates.Where(hint => hint.Label.StartsWith(Typed, StringComparison.Ordinal));
 
     private IEnumerable<TerminalHint> Candidates =>
-        Opening ? _hints.Where(hint => hint.OpenTarget is not null) : _hints;
+        Opening ? hints.Where(hint => hint.OpenTarget is not null) : hints;
 
     /// <summary>A letter typed: narrows the hints, and chooses one once its whole label is typed.
     /// A letter that matches no label is ignored.</summary>

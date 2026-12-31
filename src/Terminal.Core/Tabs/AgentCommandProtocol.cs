@@ -104,26 +104,17 @@ internal static class AgentCommandProtocol
         output = string.Empty;
         exitCode = -1;
 
-        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(markerId))
+        if (string.IsNullOrEmpty(markerId))
         {
             return false;
         }
-
-        string beginToken = BeginPrefix + markerId;
-        string endPrefix = EndPrefix + markerId + "_";
 
         // The printed END marker sits at the start of its own line and is followed by an
         // actual integer; the echoed command carries the marker mid-line with an
         // un-evaluated expression after it. Anchoring to line start plus requiring digits
         // excludes the echo, and taking the last match excludes any earlier look-alike.
-        var endRegex = new Regex(@"(?m)^[^\S\r\n]*" + Regex.Escape(endPrefix) + @"(-?\d+)");
-        Match? endMatch = null;
-        foreach (Match candidate in endRegex.Matches(text))
-        {
-            endMatch = candidate;
-        }
-
-        if (endMatch is null)
+        var endRegex = new Regex(@"(?m)^[^\S\r\n]*" + Regex.Escape(EndPrefix + markerId + "_") + @"(-?\d+)");
+        if (endRegex.Matches(text).LastOrDefault() is not { } endMatch)
         {
             return false;
         }
@@ -135,61 +126,13 @@ internal static class AgentCommandProtocol
 
         // The printed BEGIN marker sits on its own line (the echoed input has trailing
         // quotes/operators after the token, never a newline).
-        int beginIndex = FindPrintedBeginMarker(text, beginToken, endMatch.Index);
-        if (beginIndex < 0)
+        var beginRegex = new Regex(Regex.Escape(BeginPrefix + markerId) + @"[ \t]*(?:\r\n?|\n)");
+        if (beginRegex.Matches(text[..endMatch.Index]).LastOrDefault() is not { } beginMatch)
         {
             return false;
         }
 
-        int outStart = beginIndex + beginToken.Length;
-        outStart = SkipTrailingSpaces(text, outStart);
-        if (outStart < text.Length && text[outStart] == '\r')
-        {
-            outStart++;
-        }
-
-        if (outStart < text.Length && text[outStart] == '\n')
-        {
-            outStart++;
-        }
-
-        int outEnd = endMatch.Index;
-        string raw = outStart <= outEnd ? text[outStart..outEnd] : string.Empty;
-        output = raw.TrimEnd('\r', '\n');
+        output = text[(beginMatch.Index + beginMatch.Length)..endMatch.Index].TrimEnd('\r', '\n');
         return true;
-    }
-
-    private static int FindPrintedBeginMarker(string text, string beginToken, int searchLimit)
-    {
-        int printed = -1;
-        int index = 0;
-        while (true)
-        {
-            int found = text.IndexOf(beginToken, index, StringComparison.Ordinal);
-            if (found < 0 || found >= searchLimit)
-            {
-                break;
-            }
-
-            int after = SkipTrailingSpaces(text, found + beginToken.Length);
-            if (after < text.Length && (text[after] == '\r' || text[after] == '\n'))
-            {
-                printed = found;
-            }
-
-            index = found + beginToken.Length;
-        }
-
-        return printed;
-    }
-
-    private static int SkipTrailingSpaces(string text, int index)
-    {
-        while (index < text.Length && (text[index] == ' ' || text[index] == '\t'))
-        {
-            index++;
-        }
-
-        return index;
     }
 }

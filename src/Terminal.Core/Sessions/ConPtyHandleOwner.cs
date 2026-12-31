@@ -49,44 +49,32 @@ internal sealed class ConPtyHandleOwner
         Action<IntPtr> closePseudoConsole,
         Action<IntPtr> closeRawHandle)
     {
-        SafeFileHandle? ownedInputRead = null;
-        SafeFileHandle? ownedOutputWrite = null;
-        SafeFileHandle? ownedInputWrite = null;
-        SafeFileHandle? ownedOutputRead = null;
-
+        IntPtr[] raw = [inputRead, outputWrite, inputWrite, outputRead];
+        var owned = new SafeFileHandle?[raw.Length];
         try
         {
-            ownedInputRead = createPipeHandle(inputRead);
-            inputRead = IntPtr.Zero;
-            ownedOutputWrite = createPipeHandle(outputWrite);
-            outputWrite = IntPtr.Zero;
-            ownedInputWrite = createPipeHandle(inputWrite);
-            inputWrite = IntPtr.Zero;
-            ownedOutputRead = createPipeHandle(outputRead);
-            outputRead = IntPtr.Zero;
+            for (int index = 0; index < raw.Length; index++)
+            {
+                owned[index] = createPipeHandle(raw[index]);
+                raw[index] = IntPtr.Zero;
+            }
 
-            SetPseudoConsole(
-                pseudoConsole,
-                ownedInputRead,
-                ownedOutputWrite,
-                ownedInputWrite,
-                ownedOutputRead);
+            SetPseudoConsole(pseudoConsole, owned[0]!, owned[1]!, owned[2]!, owned[3]!);
             pseudoConsole = IntPtr.Zero;
-            ownedInputRead = null;
-            ownedOutputWrite = null;
-            ownedInputWrite = null;
-            ownedOutputRead = null;
+            owned = [];
         }
         finally
         {
-            DisposeQuietly(ownedInputRead);
-            DisposeQuietly(ownedOutputWrite);
-            DisposeQuietly(ownedInputWrite);
-            DisposeQuietly(ownedOutputRead);
-            CloseRawOnce(inputRead, closeRawHandle);
-            CloseRawOnce(outputWrite, closeRawHandle);
-            CloseRawOnce(inputWrite, closeRawHandle);
-            CloseRawOnce(outputRead, closeRawHandle);
+            foreach (SafeFileHandle? handle in owned)
+            {
+                DisposeQuietly(handle);
+            }
+
+            foreach (IntPtr handle in raw)
+            {
+                CloseRawOnce(handle, closeRawHandle);
+            }
+
             CloseRawOnce(pseudoConsole, closePseudoConsole);
         }
     }
@@ -146,14 +134,8 @@ internal sealed class ConPtyHandleOwner
                 Thread,
                 Job);
 
-            PseudoConsoleInputRead = null;
-            PseudoConsoleOutputWrite = null;
-            InputWrite = null;
-            OutputRead = null;
-            PseudoConsole = IntPtr.Zero;
-            Process = IntPtr.Zero;
-            Thread = IntPtr.Zero;
-            Job = IntPtr.Zero;
+            PseudoConsoleInputRead = PseudoConsoleOutputWrite = InputWrite = OutputRead = null;
+            PseudoConsole = Process = Thread = Job = IntPtr.Zero;
             return detached;
         }
     }
@@ -181,62 +163,36 @@ internal sealed class ConPtyHandleOwner
     }
 }
 
-internal sealed class ConPtyOwnedHandles
+internal sealed class ConPtyOwnedHandles(
+    SafeFileHandle? pseudoConsoleInputRead,
+    SafeFileHandle? pseudoConsoleOutputWrite,
+    SafeFileHandle? inputWrite,
+    SafeFileHandle? outputRead,
+    IntPtr pseudoConsole,
+    IntPtr process,
+    IntPtr thread,
+    IntPtr job)
 {
-    private SafeFileHandle? _pseudoConsoleInputRead;
-    private SafeFileHandle? _pseudoConsoleOutputWrite;
-    private SafeFileHandle? _inputWrite;
-    private SafeFileHandle? _outputRead;
-    private IntPtr _pseudoConsole;
-    private IntPtr _process;
-    private IntPtr _thread;
-    private IntPtr _job;
-
-    internal ConPtyOwnedHandles(
-        SafeFileHandle? pseudoConsoleInputRead,
-        SafeFileHandle? pseudoConsoleOutputWrite,
-        SafeFileHandle? inputWrite,
-        SafeFileHandle? outputRead,
-        IntPtr pseudoConsole,
-        IntPtr process,
-        IntPtr thread,
-        IntPtr job)
-    {
-        _pseudoConsoleInputRead = pseudoConsoleInputRead;
-        _pseudoConsoleOutputWrite = pseudoConsoleOutputWrite;
-        _inputWrite = inputWrite;
-        _outputRead = outputRead;
-        _pseudoConsole = pseudoConsole;
-        _process = process;
-        _thread = thread;
-        _job = job;
-    }
-
-    internal IntPtr Process => _process;
-    internal IntPtr Job => _job;
+    internal IntPtr Process => process;
+    internal IntPtr Job => job;
 
     internal void CloseCommunicationHandles(Action<IntPtr> closePseudoConsole)
     {
         // ClosePseudoConsole blocks until the console host has flushed its pending output, so it has
         // to run before the pipes it flushes through are torn down. Closing the output read handle
         // first leaves the host writing into a pipe nobody drains, and shutdown never returns.
-        IntPtr pseudoConsole = Interlocked.Exchange(ref _pseudoConsole, IntPtr.Zero);
-        if (pseudoConsole != IntPtr.Zero)
-        {
-            closePseudoConsole(pseudoConsole);
-        }
-
-        DisposeOnce(ref _pseudoConsoleInputRead);
-        DisposeOnce(ref _pseudoConsoleOutputWrite);
-        DisposeOnce(ref _inputWrite);
-        DisposeOnce(ref _outputRead);
+        CloseOnce(ref pseudoConsole, closePseudoConsole);
+        DisposeOnce(ref pseudoConsoleInputRead);
+        DisposeOnce(ref pseudoConsoleOutputWrite);
+        DisposeOnce(ref inputWrite);
+        DisposeOnce(ref outputRead);
     }
 
     internal void CloseProcessHandles(Action<IntPtr> closeHandle)
     {
-        CloseOnce(ref _thread, closeHandle);
-        CloseOnce(ref _process, closeHandle);
-        CloseOnce(ref _job, closeHandle);
+        CloseOnce(ref thread, closeHandle);
+        CloseOnce(ref process, closeHandle);
+        CloseOnce(ref job, closeHandle);
     }
 
     private static void DisposeOnce(ref SafeFileHandle? handle)

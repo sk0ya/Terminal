@@ -39,23 +39,6 @@ internal static class TerminalInputEncoder
         return $"[1;{GetCsiModifierParameter(modifiers)}{final}";
     }
 
-    public static string EncodeHomeEndKey(char final, ModifierKeys modifiers, bool applicationCursorKeys)
-    {
-        if (modifiers == ModifierKeys.None)
-        {
-            return applicationCursorKeys ? $"O{final}" : $"[{final}";
-        }
-
-        return $"[1;{GetCsiModifierParameter(modifiers)}{final}";
-    }
-
-    public static string EncodeSs3FunctionKey(char final, ModifierKeys modifiers)
-    {
-        return modifiers == ModifierKeys.None
-            ? $"O{final}"
-            : $"[1;{GetCsiModifierParameter(modifiers)}{final}";
-    }
-
     public static string EncodeTildeKey(int code, ModifierKeys modifiers)
     {
         return modifiers == ModifierKeys.None
@@ -68,26 +51,9 @@ internal static class TerminalInputEncoder
         return $"[27;{GetCsiModifierParameter(modifiers)};{keyCode}~";
     }
 
-    public static int GetCsiModifierParameter(ModifierKeys modifiers)
-    {
-        int parameter = 1;
-        if ((modifiers & ModifierKeys.Shift) != 0)
-        {
-            parameter += 1;
-        }
-
-        if ((modifiers & ModifierKeys.Alt) != 0)
-        {
-            parameter += 2;
-        }
-
-        if ((modifiers & ModifierKeys.Control) != 0)
-        {
-            parameter += 4;
-        }
-
-        return parameter;
-    }
+    // The kitty protocol added Windows; the older sequences have no bit for it.
+    public static int GetCsiModifierParameter(ModifierKeys modifiers) =>
+        GetKittyModifierParameter(modifiers & ~ModifierKeys.Windows);
 
     public static byte[] EncodeMouseSequence(TerminalMouseEncoding encoding, int code, int column, int row, bool sgrRelease)
     {
@@ -102,42 +68,14 @@ internal static class TerminalInputEncoder
 
     private static byte[] EncodeLegacyMouseSequenceBytes(int code, int column, int row)
     {
-        return
-        [
-            0x1B,
-            (byte)'[',
-            (byte)'M',
-            (byte)Math.Clamp(code + 32, 32, 255),
-            (byte)Math.Clamp(column + 32, 32, 255),
-            (byte)Math.Clamp(row + 32, 32, 255)
-        ];
+        static byte Encode(int value) => (byte)Math.Clamp(value + 32, 32, 255);
+        return [0x1B, (byte)'[', (byte)'M', Encode(code), Encode(column), Encode(row)];
     }
 
     private static byte[] EncodeUtf8MouseSequenceBytes(int code, int column, int row)
     {
-        var bytes = new List<byte>(16)
-        {
-            0x1B,
-            (byte)'[',
-            (byte)'M'
-        };
-
-        AppendUtf8MouseValue(bytes, code + 32);
-        AppendUtf8MouseValue(bytes, column + 32);
-        AppendUtf8MouseValue(bytes, row + 32);
-        return [.. bytes];
-    }
-
-    private static void AppendUtf8MouseValue(List<byte> bytes, int value)
-    {
-        int normalized = Math.Clamp(value, 32, 0x10FFFF);
-        Span<byte> buffer = stackalloc byte[4];
-        Rune rune = new(normalized);
-        int written = rune.EncodeToUtf8(buffer);
-        for (int index = 0; index < written; index++)
-        {
-            bytes.Add(buffer[index]);
-        }
+        static Rune Encode(int value) => new(Math.Clamp(value + 32, 32, 0x10FFFF));
+        return Encoding.UTF8.GetBytes($"\u001b[M{Encode(code)}{Encode(column)}{Encode(row)}");
     }
 
     public static int GetKittyModifierParameter(ModifierKeys modifiers)
@@ -153,43 +91,21 @@ internal static class TerminalInputEncoder
     public static string EncodeKittyKey(int codePoint, ModifierKeys modifiers, int kittyFlags, KittyEventType eventType = KittyEventType.Press)
     {
         int mod = GetKittyModifierParameter(modifiers);
-        bool reportEventType = (kittyFlags & 0x02) != 0;
-
-        if (mod == 1 && (!reportEventType || eventType == KittyEventType.Press))
-        {
-            return $"[{codePoint}u";
-        }
-
-        if (!reportEventType || eventType == KittyEventType.Press)
-        {
-            return $"[{codePoint};{mod}u";
-        }
-
-        return $"[{codePoint};{mod}:{(int)eventType}u";
+        string reported = (kittyFlags & 0x02) != 0 && eventType != KittyEventType.Press ? $":{(int)eventType}" : string.Empty;
+        return mod == 1 && reported.Length == 0
+            ? $"\u001b[{codePoint}u"
+            : $"\u001b[{codePoint};{mod}{reported}u";
     }
 
     public static bool ShouldUseKittyEncoding(Key key, ModifierKeys modifiers, int kittyFlags)
     {
-        if (kittyFlags == 0)
-        {
-            return false;
-        }
-
         bool reportAllKeys = (kittyFlags & 0x08) != 0;
-        if (reportAllKeys)
+        return reportAllKeys || (kittyFlags != 0 && key switch
         {
-            return true;
-        }
-
-        return key switch
-        {
-            Key.Enter when modifiers != ModifierKeys.None => true,
-            Key.Tab when (modifiers & ModifierKeys.Shift) != 0 => true,
-            Key.Back when modifiers != ModifierKeys.None => true,
-            Key.Escape when modifiers != ModifierKeys.None => true,
-            Key.Space when modifiers != ModifierKeys.None => true,
+            Key.Tab => (modifiers & ModifierKeys.Shift) != 0,
+            Key.Enter or Key.Back or Key.Escape or Key.Space => modifiers != ModifierKeys.None,
             _ => false
-        };
+        });
     }
 }
 

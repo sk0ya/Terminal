@@ -73,9 +73,7 @@ internal static class SixelDecoder
 
             if (ch == '!')
             {
-                int start = index;
-                while (index < payload.Length && char.IsDigit(payload[index])) index++;
-                repeat = int.TryParse(payload[start..index], out int parsed)
+                repeat = int.TryParse(ReadNumbers(separators: false), out int parsed)
                     ? Math.Clamp(parsed, 1, MaxWidth)
                     : 1;
                 continue;
@@ -83,15 +81,12 @@ internal static class SixelDecoder
 
             if (ch == '#')
             {
-                int start = index;
-                while (index < payload.Length && char.IsDigit(payload[index])) index++;
-                _ = int.TryParse(payload[start..index], out currentColor);
+                _ = int.TryParse(ReadNumbers(separators: false), out currentColor);
                 currentColor = Math.Clamp(currentColor, 0, 255);
                 if (index < payload.Length && payload[index] == ';')
                 {
-                    int parameterStart = ++index;
-                    while (index < payload.Length && payload[index] is >= '0' and <= '9' or ';') index++;
-                    string[] parameters = payload[parameterStart..index].Split(';');
+                    index++;
+                    string[] parameters = ReadNumbers(separators: true).Split(';');
                     if (parameters.Length >= 4 &&
                         int.TryParse(parameters[0], out int mode) &&
                         int.TryParse(parameters[1], out int p1) &&
@@ -115,9 +110,7 @@ internal static class SixelDecoder
 
             if (ch == '"')
             {
-                int start = index;
-                while (index < payload.Length && payload[index] is >= '0' and <= '9' or ';') index++;
-                string[] parameters = payload[start..index].Split(';');
+                string[] parameters = ReadNumbers(separators: true).Split(';');
                 if (parameters.Length >= 2 && int.TryParse(parameters[0], out int pan) &&
                     int.TryParse(parameters[1], out int pad) && pan > 0 && pad > 0)
                 {
@@ -157,6 +150,17 @@ internal static class SixelDecoder
         placement = new SixelPlacement(
             (double)width / VirtualCellWidth, (double)height * aspect / VirtualCellHeight, cursorRows);
         return width > 0 && height > 0 && pixels.Length <= TerminalImageData.MaxDecodedBytes;
+
+        string ReadNumbers(bool separators)
+        {
+            int start = index;
+            while (index < payload.Length && (separators ? payload[index] is >= '0' and <= '9' or ';' : char.IsDigit(payload[index])))
+            {
+                index++;
+            }
+
+            return payload[start..index];
+        }
     }
 
     /// <summary>VT340's P1 table (pixel aspect ratio, vertical:horizontal). Missing or unknown → 2:1.</summary>

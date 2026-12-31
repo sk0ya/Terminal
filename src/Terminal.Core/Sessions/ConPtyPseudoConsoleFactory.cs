@@ -26,30 +26,12 @@ internal sealed class ConPtyPseudoConsoleFactory
             _api.DisableInheritance(outputRead, "output");
             pseudoConsole = _api.CreatePseudoConsole(columns, rows, inputRead, outputWrite);
 
-            IntPtr adoptedPseudoConsole = pseudoConsole;
-            IntPtr adoptedInputRead = inputRead;
-            IntPtr adoptedOutputWrite = outputWrite;
-            IntPtr adoptedInputWrite = inputWrite;
-            IntPtr adoptedOutputRead = outputRead;
-            Func<IntPtr, SafeFileHandle> createOwnedPipeHandle = _api.CreateOwnedPipeHandle;
-            Action<IntPtr> closePseudoConsole = _api.ClosePseudoConsole;
-            Action<IntPtr> closeHandle = _api.CloseHandle;
-            pseudoConsole = IntPtr.Zero;
-            inputRead = IntPtr.Zero;
-            inputWrite = IntPtr.Zero;
-            outputRead = IntPtr.Zero;
-            outputWrite = IntPtr.Zero;
-
+            // From here the owner closes them, whether or not it succeeds in taking them over.
+            (IntPtr console, IntPtr inRead, IntPtr outWrite, IntPtr inWrite, IntPtr outRead) =
+                (pseudoConsole, inputRead, outputWrite, inputWrite, outputRead);
+            pseudoConsole = inputRead = inputWrite = outputRead = outputWrite = IntPtr.Zero;
             owner.AdoptPseudoConsole(
-                adoptedPseudoConsole,
-                adoptedInputRead,
-                adoptedOutputWrite,
-                adoptedInputWrite,
-                adoptedOutputRead,
-                createOwnedPipeHandle,
-                closePseudoConsole,
-                closeHandle);
-
+                console, inRead, outWrite, inWrite, outRead, _api.CreateOwnedPipeHandle, _api.ClosePseudoConsole, _api.CloseHandle);
         }
         finally
         {
@@ -135,14 +117,6 @@ internal sealed class WindowsConPtyPseudoConsoleApi : IConPtyPseudoConsoleApi
 
     [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CloseHandle")]
     private static extern bool CloseHandleNative(IntPtr handle);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct Coord
-    {
-        internal Coord(short x, short y) { X = x; Y = y; }
-        internal readonly short X;
-        internal readonly short Y;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SecurityAttributes

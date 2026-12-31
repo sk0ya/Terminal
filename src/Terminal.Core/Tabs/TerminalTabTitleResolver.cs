@@ -79,29 +79,19 @@ internal static class TerminalTabTitleResolver
         }
 
         string normalized = title.Trim();
-        if (normalized.StartsWith("Administrator: ", StringComparison.OrdinalIgnoreCase))
+        foreach (string prefix in (string[])["Administrator: ", "管理者: "])
         {
-            normalized = normalized["Administrator: ".Length..].Trim();
-        }
-        else if (normalized.StartsWith("管理者: ", StringComparison.Ordinal))
-        {
-            normalized = normalized["管理者: ".Length..].Trim();
+            if (normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return normalized[prefix.Length..].Trim();
+            }
         }
 
         return normalized;
     }
 
-    private static bool LooksLikePath(string value)
-    {
-        if (value.IndexOfAny(['\\', '/']) >= 0)
-        {
-            return true;
-        }
-
-        return value.Length >= 2 &&
-            char.IsLetter(value[0]) &&
-            value[1] == ':';
-    }
+    private static bool LooksLikePath(string value) =>
+        value.IndexOfAny(['\\', '/']) >= 0 || (value.Length >= 2 && char.IsLetter(value[0]) && value[1] == ':');
 
     private static bool IsShellAdornment(string value)
     {

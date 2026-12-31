@@ -111,12 +111,9 @@ public sealed class HeadlessTerminal
             return;
         }
 
-        List<(TerminalShellMark Mark, int Logical)> logicalMarks = ToLogicalMarks();
-        long removedBefore = _buffer.RemovedHeadLineCount;
         // Nobody looks at the scrollback here until a snapshot is asked for, so a view dragging its
         // edge costs this side one screen per step instead of the whole scrollback.
-        _buffer.Resize(columns, rows, deferHistoryReflow: true);
-        ApplyLogicalMarks(logicalMarks, removedBefore);
+        ReflowKeepingMarks(() => _buffer.Resize(columns, rows, deferHistoryReflow: true));
     }
 
     /// <summary>Rewraps the scrollback rows that <see cref="Resize"/> put off, carrying the marks along.</summary>
@@ -128,9 +125,14 @@ public sealed class HeadlessTerminal
         }
 
         SyncMarks();
+        ReflowKeepingMarks(() => _buffer.CompleteHistoryReflow());
+    }
+
+    private void ReflowKeepingMarks(Action reflow)
+    {
         List<(TerminalShellMark Mark, int Logical)> logicalMarks = ToLogicalMarks();
         long removedBefore = _buffer.RemovedHeadLineCount;
-        _buffer.CompleteHistoryReflow();
+        reflow();
         ApplyLogicalMarks(logicalMarks, removedBefore);
     }
 
@@ -184,17 +186,10 @@ public sealed class HeadlessTerminal
             return;
         }
 
-        for (int index = _marks.Count - 1; index >= 0; index--)
+        _marks.RemoveAll(mark => mark.AbsoluteLine < delta);
+        for (int index = 0; index < _marks.Count; index++)
         {
-            int line = _marks[index].AbsoluteLine - delta;
-            if (line < 0)
-            {
-                _marks.RemoveAt(index);
-            }
-            else
-            {
-                _marks[index] = _marks[index] with { AbsoluteLine = line };
-            }
+            _marks[index] = _marks[index] with { AbsoluteLine = _marks[index].AbsoluteLine - delta };
         }
     }
 

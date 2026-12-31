@@ -44,7 +44,7 @@ internal sealed class ProgramStatusTable
             return false;
         }
 
-        string? state = null, id = null, kind = null, progress = null, app = null, title = null, msg = null;
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string pair in value.Split(':'))
         {
             int eq = pair.IndexOf('=');
@@ -59,25 +59,18 @@ internal sealed class ProgramStatusTable
                 return false;
             }
 
-            string v = pair[(eq + 1)..];
-            switch (key)
-            {
-                case "state": state = v; break;
-                case "id": id = v; break;
-                case "kind": kind = v; break;
-                case "progress": progress = v; break;
-                case "app": app = v; break;
-                case "title": title = v; break;
-                case "msg": msg = v; break;
-            }
+            fields[key] = pair[(eq + 1)..];
         }
 
+        string? app = fields.GetValueOrDefault("app");
+        string? id = fields.GetValueOrDefault("id");
         string recordId = id ?? "";
         if (!IsValidId(recordId))
         {
             return false;
         }
 
+        string? state = fields.GetValueOrDefault("state");
         if (state == "clear")
         {
             return Clear(recordId, all: id is null);
@@ -102,13 +95,13 @@ internal sealed class ProgramStatusTable
             return false;
         }
 
-        if (!TryDecodeText(title, MaxTitleEncoded, MaxTitleDecoded, out string? decodedTitle)
-            || !TryDecodeText(msg, MaxMessageEncoded, MaxMessageDecoded, out string? decodedMessage))
+        if (!TryDecodeText(fields.GetValueOrDefault("title"), MaxTitleEncoded, MaxTitleDecoded, out string? decodedTitle)
+            || !TryDecodeText(fields.GetValueOrDefault("msg"), MaxMessageEncoded, MaxMessageDecoded, out string? decodedMessage))
         {
             return false;
         }
 
-        ProgramStatusKind statusKind = status != ProgramStatusState.Blocked ? ProgramStatusKind.None : kind switch
+        ProgramStatusKind statusKind = status != ProgramStatusState.Blocked ? ProgramStatusKind.None : fields.GetValueOrDefault("kind") switch
         {
             "permission" => ProgramStatusKind.Permission,
             "question" => ProgramStatusKind.Question,
@@ -116,12 +109,8 @@ internal sealed class ProgramStatusTable
             _ => ProgramStatusKind.None,
         };
 
-        int? percent = null;
-        if (status is ProgramStatusState.Working or ProgramStatusState.Blocked
-            && progress is not null && int.TryParse(progress, out int p) && p is >= 0 and <= 100)
-        {
-            percent = p;
-        }
+        int? percent = status is ProgramStatusState.Working or ProgramStatusState.Blocked
+            && int.TryParse(fields.GetValueOrDefault("progress"), out int p) && p is >= 0 and <= 100 ? p : null;
 
         if (!_records.ContainsKey(recordId) && _records.Count >= MaxRecords)
         {
@@ -140,19 +129,8 @@ internal sealed class ProgramStatusTable
 
     /// <summary>プロセスが終わった・次のプロンプトが来た：<c>working</c>・<c>blocked</c>・<c>idle</c> を落とす（<c>done</c>・<c>error</c> は残す）。
     /// 変わったら true。</summary>
-    public bool DropTransient()
-    {
-        List<string> stale = _records
-            .Where(r => r.Value.State is ProgramStatusState.Working or ProgramStatusState.Blocked or ProgramStatusState.Idle)
-            .Select(r => r.Key)
-            .ToList();
-        foreach (string key in stale)
-        {
-            _records.Remove(key);
-        }
-
-        return stale.Count > 0;
-    }
+    public bool DropTransient() =>
+        Remove(r => r.Value.State is ProgramStatusState.Working or ProgramStatusState.Blocked or ProgramStatusState.Idle);
 
     /// <summary>いまのレコード（Id 順・app は祖先から継いだ値）。</summary>
     public IReadOnlyList<ProgramStatusRecord> Snapshot()
@@ -179,24 +157,18 @@ internal sealed class ProgramStatusTable
         }
     }
 
-    private bool Clear(string id, bool all)
-    {
-        if (all)
-        {
-            bool had = _records.Count > 0;
-            _records.Clear();
-            return had;
-        }
+    private bool Clear(string id, bool all) =>
+        Remove(r => all || r.Key == id || r.Key.StartsWith(id + "/", StringComparison.Ordinal));
 
-        List<string> doomed = _records.Keys
-            .Where(k => k == id || k.StartsWith(id + "/", StringComparison.Ordinal))
-            .ToList();
-        foreach (string key in doomed)
+    private bool Remove(Func<KeyValuePair<string, Stored>, bool> doomed)
+    {
+        int before = _records.Count;
+        foreach ((string key, _) in _records.Where(doomed).ToList())
         {
             _records.Remove(key);
         }
 
-        return doomed.Count > 0;
+        return _records.Count < before;
     }
 
     private string? InheritedApp(string id)
@@ -223,39 +195,12 @@ internal sealed class ProgramStatusTable
 
     private static bool IsValidId(string id)
     {
-        if (id.Length == 0)
-        {
-            return true;
-        }
-
-        if (Encoding.UTF8.GetByteCount(id) > MaxIdBytes)
-        {
-            return false;
-        }
-
         string[] segments = id.Split('/');
-        if (segments.Length > MaxIdDepth)
-        {
-            return false;
-        }
-
-        foreach (string segment in segments)
-        {
-            if (segment.Length is 0 or > MaxIdSegmentBytes)
-            {
-                return false;
-            }
-
-            foreach (char c in segment)
-            {
-                if (!(char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '+' or '-'))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
+        return id.Length == 0 ||
+            (Encoding.UTF8.GetByteCount(id) <= MaxIdBytes &&
+             segments.Length <= MaxIdDepth &&
+             segments.All(static segment => segment.Length is > 0 and <= MaxIdSegmentBytes &&
+                 segment.All(static c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '+' or '-')));
     }
 
     private static bool TryDecodeText(string? encoded, int maxEncoded, int maxDecoded, out string? decoded)
@@ -271,27 +216,18 @@ internal sealed class ProgramStatusTable
             return false;
         }
 
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(encoded);
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        if (bytes.Length > maxDecoded)
-        {
-            return false;
-        }
-
         string text;
         try
         {
+            byte[] bytes = Convert.FromBase64String(encoded);
+            if (bytes.Length > maxDecoded)
+            {
+                return false;
+            }
+
             text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
         }
-        catch (DecoderFallbackException)
+        catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
         {
             return false;
         }

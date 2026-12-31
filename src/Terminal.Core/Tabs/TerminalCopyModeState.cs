@@ -90,18 +90,26 @@ internal sealed class TerminalCopyModeState
         int count = given ?? 1;
         _count = 0;
 
-        switch (key)
+        if (key == TerminalCopyModeKey.Escape)
         {
-            case TerminalCopyModeKey.Escape:
-                return Cancel(given is not null || pending != '\0');
-            case TerminalCopyModeKey.Left: return Horizontal(-count);
-            case TerminalCopyModeKey.Right: return Horizontal(count);
-            case TerminalCopyModeKey.Up: return Vertical(-count);
-            case TerminalCopyModeKey.Down: return Vertical(count);
-            case TerminalCopyModeKey.Home: return ToLineStart();
-            case TerminalCopyModeKey.End: return ToLineEnd();
-            case TerminalCopyModeKey.PageUp: return Vertical(-(long)count * pageRows);
-            case TerminalCopyModeKey.PageDown: return Vertical((long)count * pageRows);
+            return Cancel(given is not null || pending != '\0');
+        }
+
+        // The keys that move are other names for the letters.
+        if (key != TerminalCopyModeKey.None)
+        {
+            control = key is TerminalCopyModeKey.PageUp or TerminalCopyModeKey.PageDown;
+            character = key switch
+            {
+                TerminalCopyModeKey.Left => 'h',
+                TerminalCopyModeKey.Right => 'l',
+                TerminalCopyModeKey.Up => 'k',
+                TerminalCopyModeKey.Down => 'j',
+                TerminalCopyModeKey.Home => '0',
+                TerminalCopyModeKey.End => '$',
+                TerminalCopyModeKey.PageUp => 'b',
+                _ => 'f'
+            };
         }
 
         if (control)
@@ -120,8 +128,8 @@ internal sealed class TerminalCopyModeState
 
         switch (character)
         {
-            case 'h': return Horizontal(-count);
-            case 'l': return Horizontal(count);
+            case 'h': return Repeat(at => at with { TextIndex = Previous(_text.GetText(at.LineIndex), at.TextIndex) }, count);
+            case 'l': return Repeat(NextCharacter, count);
             case 'k': return Vertical(-count);
             case 'j': return Vertical(count);
             case 'w': return Repeat(NextWordStart, count);
@@ -161,28 +169,17 @@ internal sealed class TerminalCopyModeState
     /// <summary>カーソルの次（前）の一致。端まで行ったら反対の端から続ける。無ければ -1。</summary>
     public static int FindMatch(IReadOnlyList<TerminalMatch> matches, TerminalTextPosition from, bool forward)
     {
-        if (forward)
+        for (int step = 0; step < matches.Count; step++)
         {
-            for (int index = 0; index < matches.Count; index++)
-            {
-                if (new TerminalTextPosition(matches[index].LineIndex, matches[index].Column).CompareTo(from) > 0)
-                {
-                    return index;
-                }
-            }
-
-            return matches.Count > 0 ? 0 : -1;
-        }
-
-        for (int index = matches.Count - 1; index >= 0; index--)
-        {
-            if (new TerminalTextPosition(matches[index].LineIndex, matches[index].Column).CompareTo(from) < 0)
+            int index = forward ? step : matches.Count - 1 - step;
+            int order = new TerminalTextPosition(matches[index].LineIndex, matches[index].Column).CompareTo(from);
+            if (forward ? order > 0 : order < 0)
             {
                 return index;
             }
         }
 
-        return matches.Count - 1;
+        return forward && matches.Count > 0 ? 0 : matches.Count - 1;
     }
 
     private TerminalCopyModeResult Cancel(bool hadPartialCommand)
@@ -212,23 +209,10 @@ internal sealed class TerminalCopyModeState
         return TerminalCopyModeResult.Continue;
     }
 
-    private TerminalCopyModeResult Horizontal(int steps)
+    private TerminalTextPosition NextCharacter(TerminalTextPosition at)
     {
-        string line = _text.GetText(Cursor.LineIndex);
-        int index = Cursor.TextIndex;
-        for (int step = 0; step < Math.Abs(steps); step++)
-        {
-            int moved = steps > 0 ? Math.Min(Next(line, index), LastCharacter(line)) : Previous(line, index);
-            if (moved == index)
-            {
-                break;
-            }
-
-            index = moved;
-        }
-
-        MoveTo(new(Cursor.LineIndex, index));
-        return TerminalCopyModeResult.Continue;
+        string line = _text.GetText(at.LineIndex);
+        return at with { TextIndex = Math.Min(Next(line, at.TextIndex), LastCharacter(line)) };
     }
 
     private TerminalCopyModeResult Vertical(long rows)
@@ -291,20 +275,12 @@ internal sealed class TerminalCopyModeState
         int index = from.TextIndex;
         if (index < line.Length)
         {
-            int kind = KindAt(line, index);
-            while (index < line.Length && KindAt(line, index) == kind)
-            {
-                index = Next(line, index);
-            }
+            index = SkipKind(line, index, KindAt(line, index));
         }
 
         while (true)
         {
-            while (index < line.Length && KindAt(line, index) == 0)
-            {
-                index = Next(line, index);
-            }
-
+            index = SkipKind(line, index, 0);
             if (index < line.Length)
             {
                 return new(lineIndex, index);
@@ -368,20 +344,10 @@ internal sealed class TerminalCopyModeState
         int index = Next(line, from.TextIndex);
         while (true)
         {
-            while (index < line.Length && KindAt(line, index) == 0)
-            {
-                index = Next(line, index);
-            }
-
+            index = SkipKind(line, index, 0);
             if (index < line.Length)
             {
-                int kind = KindAt(line, index);
-                while (Next(line, index) < line.Length && KindAt(line, Next(line, index)) == kind)
-                {
-                    index = Next(line, index);
-                }
-
-                return new(lineIndex, index);
+                return new(lineIndex, Previous(line, SkipKind(line, index, KindAt(line, index))));
             }
 
             if (lineIndex >= _text.LineCount - 1)
@@ -392,6 +358,16 @@ internal sealed class TerminalCopyModeState
             line = _text.GetText(++lineIndex);
             index = 0;
         }
+    }
+
+    private static int SkipKind(string line, int index, int kind)
+    {
+        while (index < line.Length && KindAt(line, index) == kind)
+        {
+            index = Next(line, index);
+        }
+
+        return index;
     }
 
     /// <summary>行と文字の範囲に収め、文字の頭へ揃える。行末の外には置かない（vim のノーマルモード）。</summary>
