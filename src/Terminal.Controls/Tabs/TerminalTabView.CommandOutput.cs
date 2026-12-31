@@ -20,7 +20,7 @@ public partial class TerminalTabView
     /// Copies the output of the most recent finished command (OSC 133 shell integration) to the
     /// clipboard. Returns false when no command output has been captured yet.
     /// </summary>
-    public bool CopyLastCommandOutput()
+    internal bool CopyLastCommandOutput()
     {
         if (_capturedOutputs.Count == 0)
         {

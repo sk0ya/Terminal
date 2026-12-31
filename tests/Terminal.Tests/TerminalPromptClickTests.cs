@@ -75,10 +75,8 @@ public sealed class TerminalPromptClickTests
         StaTestRunner.Run(() =>
         {
             var view = new TerminalTabView();
-            var session = new TerminalUserInputSentTests.RecordingSession();
-            TerminalUserInputSentTests.Attach(view, session);
-            var mirrored = new List<string>();
-            view.UserInputSent += (_, e) => mirrored.Add(e.Text);
+            var session = new RecordingSessionHost.RecordingSession();
+            RecordingSessionHost.Attach(view, session);
 
             view.FeedOutputForTests("PS> git status");
             Assert.False(view.MovePromptCursorTo(0, 11)); // シェル統合の印がまだ無い
@@ -86,7 +84,6 @@ public sealed class TerminalPromptClickTests
             view.FeedOutputForTests("\r\n" + Prompt + "git status");
             Assert.True(view.MovePromptCursorTo(1, 11));
             Assert.Equal(["\u001b[D\u001b[D\u001b[D"], session.Writes);
-            Assert.Equal(["\u001b[D", "\u001b[D", "\u001b[D"], mirrored);
 
             view.FeedOutputForTests("\r\n\u001b]133;C\aoutput");
             Assert.False(view.MovePromptCursorTo(2, 1)); // コマンドが動いている

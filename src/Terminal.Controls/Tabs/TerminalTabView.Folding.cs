@@ -20,7 +20,7 @@ public partial class TerminalTabView
     private TerminalFold? _contextMenuUnfold;
 
     /// <summary>How many command outputs are folded right now.</summary>
-    public int FoldCount => _foldMap.Folds.Count;
+    internal int FoldCount => _foldMap.Folds.Count;
 
     /// <summary>
     /// Folds the output of the command that owns <paramref name="bufferLine"/> (OSC 133 shell
@@ -42,7 +42,7 @@ public partial class TerminalTabView
     }
 
     /// <summary>Expands every folded command output.</summary>
-    public void UnfoldAll()
+    internal void UnfoldAll()
     {
         if (_foldMarks.Count == 0)
         {

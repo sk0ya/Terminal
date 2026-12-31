@@ -5,44 +5,9 @@ using Terminal.Tabs;
 
 namespace Terminal.Tests;
 
-public sealed class TerminalUserInputSentTests
+/// <summary>書き込まれた入力を溜めるだけの偽セッションと、それをビューへ付ける道具。</summary>
+internal static class RecordingSessionHost
 {
-    [Fact]
-    public void UserInputIsReportedButProgrammaticInputIsNot()
-    {
-        StaTestRunner.Run(() =>
-        {
-            var view = new TerminalTabView();
-            var session = new RecordingSession();
-            Attach(view, session);
-            var raised = new List<string>();
-            view.UserInputSent += (_, e) => raised.Add(e.Text);
-
-            Assert.True(SendUserInput(view, "ls\r"));
-            Assert.True(view.SendTerminalInput("mirrored\r"));
-
-            Assert.Equal(["ls\r"], raised);
-            Assert.Equal(["ls\r", "mirrored\r"], session.Writes);
-        });
-    }
-
-    [Fact]
-    public void BroadcastIndicatorToggles()
-    {
-        StaTestRunner.Run(() =>
-        {
-            var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
-            Assert.False(view.IsInputBroadcastIndicatorVisible);
-            view.IsInputBroadcastIndicatorVisible = true;
-            Assert.True(view.IsInputBroadcastIndicatorVisible);
-        });
-    }
-
-    private static bool SendUserInput(TerminalTabView view, string text) =>
-        (bool)typeof(TerminalTabView)
-            .GetMethod("SendUserInput", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(view, [text, null])!;
-
     internal static void Attach(TerminalTabView view, ITerminalSession session)
     {
         var orchestrator = (TerminalSessionOrchestrator)typeof(TerminalTabView)

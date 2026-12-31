@@ -10,28 +10,7 @@ namespace Terminal.Tabs;
 /// </summary>
 public partial class TerminalTabView
 {
-    private bool _isStickyScrollEnabled = true;
     private int? _stickyCommandLine;
-
-    /// <summary>
-    /// When true (default), the command whose output is at the top of the viewport is pinned
-    /// above it once its own line has scrolled out of view; clicking the pinned line scrolls
-    /// to that command. Needs OSC 133 shell integration; has no effect without it.
-    /// </summary>
-    public bool IsStickyScrollEnabled
-    {
-        get => _isStickyScrollEnabled;
-        set
-        {
-            if (_isStickyScrollEnabled == value)
-            {
-                return;
-            }
-
-            _isStickyScrollEnabled = value;
-            UpdateStickyCommand();
-        }
-    }
 
     /// <summary>The absolute line currently pinned by sticky scroll, or null when nothing is shown.</summary>
     internal int? StickyCommandLine => _stickyCommandLine;
@@ -97,8 +76,7 @@ public partial class TerminalTabView
 
     private int? ResolveStickyCommandLine()
     {
-        if (!_isStickyScrollEnabled ||
-            IsCopyModeActive ||
+        if (IsCopyModeActive ||
             _terminalBuffer.IsAlternateScreenActive ||
             !_commandNavigation.HasPrompts)
         {

@@ -22,7 +22,7 @@ public partial class TerminalTabView
     private long _copyModeRemovedLines;
 
     /// <summary>コピーモードに入っているか。</summary>
-    public bool IsCopyModeActive => _copyMode is not null;
+    internal bool IsCopyModeActive => _copyMode is not null;
 
     /// <summary>コピーモードに入る。読む行が無ければ入らずに false。</summary>
     public bool EnterCopyMode()
@@ -68,7 +68,7 @@ public partial class TerminalTabView
     }
 
     /// <summary>コピーせずにコピーモードを抜け、入力の行へ戻る。</summary>
-    public void ExitCopyMode()
+    internal void ExitCopyMode()
     {
         if (_copyMode is null)
         {

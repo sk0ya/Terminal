@@ -97,8 +97,8 @@ public sealed class TerminalCopyModeTests
         StaTestRunner.Run(() =>
         {
             var view = new TerminalTabView();
-            var session = new TerminalUserInputSentTests.RecordingSession();
-            TerminalUserInputSentTests.Attach(view, session);
+            var session = new RecordingSessionHost.RecordingSession();
+            RecordingSessionHost.Attach(view, session);
             typeof(TerminalTabView).GetField("_renderHiddenForTests", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(view, true);
             view.FeedOutputForTests("first\r\nsecond");
             Assert.True(view.EnterCopyMode());

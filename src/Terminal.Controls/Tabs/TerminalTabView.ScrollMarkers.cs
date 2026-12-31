@@ -12,27 +12,6 @@ namespace Terminal.Tabs;
 /// </summary>
 public partial class TerminalTabView
 {
-    private bool _isScrollMarkersEnabled = true;
-
-    /// <summary>
-    /// When true (default), the vertical scrollbar shows where commands started (OSC 133), which
-    /// ones exited non-zero, and where the find panel's matches are.
-    /// </summary>
-    public bool IsScrollMarkersEnabled
-    {
-        get => _isScrollMarkersEnabled;
-        set
-        {
-            if (_isScrollMarkersEnabled == value)
-            {
-                return;
-            }
-
-            _isScrollMarkersEnabled = value;
-            UpdateScrollMarkers();
-        }
-    }
-
     /// <summary>The marks currently shown; test seam.</summary>
     internal IReadOnlyList<TerminalScrollMark> ScrollMarksForTests => CollectScrollMarks().ToList();
 
@@ -57,8 +36,7 @@ public partial class TerminalTabView
     private void UpdateScrollMarkersNow()
     {
         _scrollMarkersUpdateQueued = false;
-        if (!_isScrollMarkersEnabled ||
-            _terminalBuffer.IsAlternateScreenActive ||
+        if (_terminalBuffer.IsAlternateScreenActive ||
             TerminalScrollHost.ComputedVerticalScrollBarVisibility != Visibility.Visible ||
             !TryGetScrollTrack(out double trackTop, out double trackHeight, out double barWidth))
         {

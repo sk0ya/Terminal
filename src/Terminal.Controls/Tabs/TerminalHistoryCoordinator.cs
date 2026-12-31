@@ -81,11 +81,6 @@ internal sealed class TerminalHistoryCoordinator(int limit)
         return true;
     }
 
-    public void MarkSeeded()
-    {
-        IsSeeded = true;
-    }
-
     public bool TryBeginSeed()
     {
         if (IsSeeded)
@@ -97,11 +92,11 @@ internal sealed class TerminalHistoryCoordinator(int limit)
         return true;
     }
 
-    public void SeedOnce(bool enabled, Func<IReadOnlyList<string>> loadHistory)
+    public void SeedOnce(Func<IReadOnlyList<string>> loadHistory)
     {
         ArgumentNullException.ThrowIfNull(loadHistory);
 
-        if (!TryBeginSeed() || !enabled)
+        if (!TryBeginSeed())
         {
             return;
         }

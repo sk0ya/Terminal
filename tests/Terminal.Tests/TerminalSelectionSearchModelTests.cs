@@ -63,25 +63,6 @@ public sealed class TerminalSelectionSearchModelTests
 
         Assert.Equal([(0, 0), (0, 2)], ordinal.Select(match => (match.LineIndex, match.Column)));
         Assert.Equal([(0, 0), (0, 2), (1, 0)], ignoreCase.Select(match => (match.LineIndex, match.Column)));
-        Assert.Equal(ignoreCase.Count,
-            TerminalSelectionSearchModel.CountMatches(lines, "aa", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
-    public void TryFindNextUsesSelectionEdgeAndReportsWrappingInBothDirections()
-    {
-        var lines = Lines("hit x hit", "tail hit");
-        var last = new TerminalTextRange(new(1, 5), new(1, 8));
-
-        Assert.True(TerminalSelectionSearchModel.TryFindNext(
-            lines, last, "hit", StringComparison.Ordinal, forward: true, out TerminalTextRange first, out bool wrapped));
-        Assert.True(wrapped);
-        Assert.Equal(new TerminalTextPosition(0, 0), first.Start);
-
-        Assert.True(TerminalSelectionSearchModel.TryFindNext(
-            lines, first, "hit", StringComparison.Ordinal, forward: false, out TerminalTextRange previous, out wrapped));
-        Assert.True(wrapped);
-        Assert.Equal(new TerminalTextPosition(1, 5), previous.Start);
     }
 
     [Fact]
@@ -134,8 +115,6 @@ public sealed class TerminalSelectionSearchModelTests
         Assert.Empty(TerminalSelectionSearchModel.FindMatches(lines, string.Empty, StringComparison.Ordinal));
         Assert.Equal(string.Empty, TerminalSelectionSearchModel.ExtractText(
             lines, new TerminalTextRange(new(0, 0), new(0, 1)), blockSelection: false));
-        Assert.False(TerminalSelectionSearchModel.TryFindNext(
-            lines, null, "x", StringComparison.Ordinal, true, out _, out _));
     }
 
     private static TerminalSelectionLine[] Lines(params string[] texts) => texts

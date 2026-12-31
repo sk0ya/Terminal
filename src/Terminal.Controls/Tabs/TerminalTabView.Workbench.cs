@@ -61,14 +61,6 @@ public partial class TerminalTabView
     }
 
     /// <summary>
-    /// Whether OSC 133 shell integration is injected into sessions started
-    /// after the change (see <see cref="ShellIntegration"/>; pwsh only).
-    /// Running sessions are unaffected until restarted. Marker observation is
-    /// reported by <see cref="IsShellIntegrationActive"/>.
-    /// </summary>
-    public bool ShellIntegrationInjectionEnabled { get; set; } = true;
-
-    /// <summary>
     /// Creates the session for each start instead of a local <see cref="ConPtySession"/>. Called on a
     /// background thread. Lets a host keep the pty in another process that outlives this view (and
     /// re-attach to it later); such a session typically begins its output with a replayed snapshot.
@@ -82,25 +74,9 @@ public partial class TerminalTabView
         ApplyColorTheme(theme);
     }
 
-    public void SetHighContrastMode(bool active)
-    {
-        TerminalOutput.HighContrastMode = active;
-        TerminalOutput.InvalidateVisual();
-    }
-
     public void SetFont(string? fontFamilyName, double fontSize)
     {
         ApplyTerminalFontFamily(fontFamilyName, persist: false);
-        ApplyTerminalFontSize(fontSize, persist: false);
-    }
-
-    public void SetFontFamily(string? fontFamilyName)
-    {
-        ApplyTerminalFontFamily(fontFamilyName, persist: false);
-    }
-
-    public void SetFontSize(double fontSize)
-    {
         ApplyTerminalFontSize(fontSize, persist: false);
     }
 
@@ -163,24 +139,6 @@ public partial class TerminalTabView
         TerminalOutput.FontLigaturesEnabled = settings.EnableFontLigatures;
         _scrollbackLimit = TerminalAppSettings.ClampScrollbackLimit(settings.ScrollbackLimit);
         IsStatusBarVisible = settings.ShowStatusBar;
-        ShellIntegrationInjectionEnabled = settings.EnableShellIntegrationInjection;
-        BellStyle = ParseBellStyle(settings.BellStyle);
-        SetHighlightRules(settings.HighlightRules);
-    }
-
-    /// <summary>
-    /// Sets the output highlighting rules from settings lines (<c>#RRGGBB regex</c>); see
-    /// <see cref="TerminalHighlightRule.Parse"/>. Lines that do not parse are skipped and reported in
-    /// the status bar.
-    /// </summary>
-    public void SetHighlightRules(IEnumerable<string>? rules)
-    {
-        IReadOnlyList<TerminalHighlightRule> parsed = TerminalHighlightRule.Parse(rules, out IReadOnlyList<string> errors);
-        TerminalOutput.SetHighlightRules(parsed);
-        if (errors.Count > 0)
-        {
-            SetStatus($"Highlight rule skipped: {errors[0]}");
-        }
     }
 
     public TerminalAppSettings CreateSettingsSnapshot()
@@ -690,21 +648,7 @@ public partial class TerminalTabView
         TerminalOutput.FontLigaturesEnabled = settings.EnableFontLigatures;
         _scrollbackLimit = TerminalAppSettings.ClampScrollbackLimit(settings.ScrollbackLimit);
         IsStatusBarVisible = settings.ShowStatusBar;
-        ShellIntegrationInjectionEnabled = settings.EnableShellIntegrationInjection;
-        BellStyle = ParseBellStyle(settings.BellStyle);
-        SetHighlightRules(settings.HighlightRules);
         UpdateWindowTitle();
-    }
-
-    public void SetBackdropActive(bool active)
-    {
-        var transparent = new SolidColorBrush(Colors.Transparent);
-        var opaque = new SolidColorBrush(_colorTheme.Background);
-        Brush bg = active ? transparent : opaque;
-        TerminalHostBorder.Background = bg;
-        TerminalViewportHost.Background = bg;
-        TerminalScrollHost.Background = bg;
-        TerminalOutput.Background = bg;
     }
 
     private void ToggleFindPanel()
@@ -851,30 +795,6 @@ public partial class TerminalTabView
     }
 
     /// <summary>
-    /// 外部UI（ホストアプリのコマンドパレット等）からターミナル内テキスト検索を駆動するための公開口。
-    /// 組み込みの検索パネル（Ctrl+Shift+F）と同じ <see cref="TerminalSurfaceControl.TrySelectNextMatch"/> を用い、
-    /// 一致箇所を選択ハイライトしてそこへスクロールする。検索パネルの表示状態には影響しない。
-    /// </summary>
-    /// <param name="query">検索文字列。空・空白なら何もせず false を返す。</param>
-    /// <param name="forward"><c>true</c>=順方向（次へ）/ <c>false</c>=逆方向（前へ）。</param>
-    /// <param name="caseSensitive">大文字小文字を区別するか。</param>
-    /// <param name="wrapped">末尾／先頭で折り返してヒットしたとき <c>true</c>。</param>
-    /// <returns>一致が見つかれば <c>true</c>。</returns>
-    public bool FindInTerminal(string query, bool forward, bool caseSensitive, out bool wrapped)
-    {
-        wrapped = false;
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            return false;
-        }
-
-        StringComparison comparison = caseSensitive
-            ? StringComparison.Ordinal
-            : StringComparison.OrdinalIgnoreCase;
-        return CurrentSurface.TrySelectNextMatch(query, comparison, forward, out wrapped);
-    }
-
-    /// <summary>
     /// ターミナルバッファ内の <paramref name="query"/> 一致をすべて列挙する。ホストアプリ
     /// （コマンドパレット等）が一致一覧を提示するための公開口。選択状態・スクロール位置は変えない。
     /// </summary>
@@ -953,7 +873,7 @@ public partial class TerminalTabView
 
     private void EnsureHistorySeeded()
     {
-        _historyState.SeedOnce(PSReadLineHistorySeedingEnabled, () =>
+        _historyState.SeedOnce(() =>
         {
             string? path = ResolvePSReadLineHistoryPath();
             return path is null ? [] : PSReadLineHistory.Read(path);
@@ -1169,5 +1089,4 @@ public partial class TerminalTabView
         File.WriteAllText(dialog.FileName, transcript, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         SetStatus($"Saved transcript: {dialog.FileName}");
     }
-
 }

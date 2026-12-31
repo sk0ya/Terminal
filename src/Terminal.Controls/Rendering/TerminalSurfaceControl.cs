@@ -18,13 +18,6 @@ namespace Terminal.Rendering;
 
 public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 {
-    public bool HighContrastMode { get; set; }
-
-    internal Color ResolveForegroundColor(Color requested) => HighContrastMode
-        ? (Foreground as SolidColorBrush)?.Color ?? SystemColors.WindowTextColor : requested;
-
-    internal Color ResolveBackgroundColor(Color requested) => HighContrastMode
-        ? (Background as SolidColorBrush)?.Color ?? SystemColors.WindowColor : requested;
     private static readonly Color DefaultBackgroundColor = Color.FromRgb(0x0E, 0x0C, 0x0A);
     private static readonly Color DefaultForegroundColor = Color.FromRgb(0xE8, 0xE0, 0xD2);
     private static readonly Brush DefaultSelectionBrush = CreateFrozenBrush(Color.FromArgb(0x66, 0xE1, 0x9A, 0x4A));
@@ -753,9 +746,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         return runs;
     }
 
-    public int CountMatches(string query, StringComparison comparison)
-        => TerminalSelectionSearchModel.CountMatches(SelectionLines, query, comparison);
-
     /// <summary>
     /// バッファ全体から <paramref name="query"/> の一致をすべて列挙する（行頭→行末、上から下へ）。
     /// 同一行に複数あれば重なりなく順に返す。選択状態やスクロール位置は変更しない。
@@ -780,17 +770,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return false;
         }
         SelectRange(range);
-        return true;
-    }
-
-    public bool TrySelectNextMatch(string query, StringComparison comparison, bool forward, out bool wrapped)
-    {
-        if (!TerminalSelectionSearchModel.TryFindNext(
-            SelectionLines, _selection, query, comparison, forward, out TerminalTextRange match, out wrapped))
-        {
-            return false;
-        }
-        SelectRange(match);
         return true;
     }
 
@@ -1119,7 +1098,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
                 try
                 {
-                    DrawHighlights(drawingContext, line, top, contentLeft);
                     if (_blockSelectionMode && selection.HasValue)
                     {
                         DrawBlockSelection(drawingContext, selection.Value, lineIndex, top, contentLeft);
@@ -1588,7 +1566,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             : null;
         foreach (TerminalLineSegmentLayout segment in line.Segments)
         {
-            Color color = ResolveBackgroundColor(segment.Snapshot.Background);
+            Color color = segment.Snapshot.Background;
             if (color == painted)
             {
                 continue;
@@ -1618,7 +1596,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     internal bool RenderCursorCell(DrawingContext drawingContext, int lineIndex, int column, Size size, Color fill)
     {
         EnsureMetrics();
-        if (HighContrastMode || lineIndex < 0 || lineIndex >= _lines.Count ||
+        if (lineIndex < 0 || lineIndex >= _lines.Count ||
             _cellSize.Width <= 0 || _cellSize.Height <= 0)
         {
             return false;
@@ -1713,55 +1691,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
 
         return (0.2126 * Channel(color.R)) + (0.7152 * Channel(color.G)) + (0.0722 * Channel(color.B));
-    }
-
-    private readonly TerminalHighlighter _highlighter = new();
-    private readonly Dictionary<Color, Brush> _highlightBrushes = [];
-
-    /// <summary>Text matching these rules gets a tinted background; an empty list turns highlighting off.</summary>
-    public void SetHighlightRules(IReadOnlyList<TerminalHighlightRule> rules)
-    {
-        _highlighter.SetRules(rules);
-        InvalidateVisual();
-    }
-
-    /// <summary>The highlight spans for a row's text; test seam.</summary>
-    internal TerminalHighlightSpan[] GetHighlightSpansForTests(string text) => _highlighter.GetSpans(text);
-
-    private void DrawHighlights(DrawingContext drawingContext, TerminalLineLayout line, double top, double contentLeft)
-    {
-        if (!_highlighter.HasRules)
-        {
-            return;
-        }
-
-        foreach (TerminalHighlightSpan span in _highlighter.GetSpans(line.Text))
-        {
-            int startColumn = line.TextCellMap.GetCellColumn(span.Start, preferTrailingEdge: false);
-            int endColumn = line.TextCellMap.GetCellColumn(span.End, preferTrailingEdge: true);
-            if (endColumn <= startColumn)
-            {
-                continue;
-            }
-
-            if (!_highlightBrushes.TryGetValue(span.Color, out Brush? brush))
-            {
-                // Tint rather than paint: the cell's own background and the text stay readable.
-                Color tint = span.Color.A == 0xFF ? Color.FromArgb(0x60, span.Color.R, span.Color.G, span.Color.B) : span.Color;
-                brush = new SolidColorBrush(tint);
-                brush.Freeze();
-                _highlightBrushes[span.Color] = brush;
-            }
-
-            drawingContext.DrawRectangle(
-                brush,
-                null,
-                new Rect(
-                    contentLeft + (startColumn * _cellSize.Width),
-                    top,
-                    (endColumn - startColumn) * _cellSize.Width,
-                    _cellSize.Height));
-        }
     }
 
     private void DrawSelection(
@@ -1883,7 +1812,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         string segText = snapshot.Text;
         Typeface primaryTypeface = snapshot.Italic ? _italicTypeface! : _typeface!;
         FontWeight fontWeight = snapshot.Bold ? FontWeights.SemiBold : FontWeights.Regular;
-        Brush foreground = GetBrush(ResolveForegroundColor(snapshot.Foreground));
+        Brush foreground = GetBrush(snapshot.Foreground);
         bool blink = snapshot.Blink;
         double cellWidth = _cellSize.Width;
         double startX = segment.StartCell * cellWidth;
@@ -2301,7 +2230,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         if (snapshot.UnderlineStyle != UnderlineStyle.None)
         {
             Brush brush = snapshot.UnderlineColor is Color color
-                ? GetBrush(ResolveForegroundColor(color))
+                ? GetBrush(color)
                 : foreground;
             double thickness = Math.Max(1.0, metrics.UnderlineThickness * size);
             double y = _baselineY - (metrics.UnderlinePosition * size);
@@ -3184,7 +3113,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
-
 }
 
 /// <summary>Arguments of <see cref="TerminalSurfaceControl.HyperlinkDragStarting"/>.</summary>

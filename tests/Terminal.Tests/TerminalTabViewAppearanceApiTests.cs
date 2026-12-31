@@ -12,14 +12,13 @@ namespace Terminal.Tests;
 public sealed class TerminalTabViewAppearanceApiTests
 {
     [Fact]
-    public void SetFontFamilyAndSizeExposeEffectiveValues()
+    public void SetFontExposesEffectiveValues()
     {
         StaTestRunner.Run(() =>
         {
             var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
 
-            view.SetFontFamily("consolas");
-            view.SetFontSize(100);
+            view.SetFont("consolas", 100);
 
             Assert.Equal("Consolas", view.FontFamilyName);
             Assert.Equal(24, view.TerminalFontSize);
@@ -86,7 +85,6 @@ public sealed class TerminalTabViewAppearanceApiTests
         });
     }
 
-
     [Fact]
     public void FontFamilyNameStaysANameWhenTheFontIsPinnedToAFile()
     {
@@ -95,11 +93,10 @@ public sealed class TerminalTabViewAppearanceApiTests
             var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
 
             string expected = TerminalFontCatalog.NormalizeFontFamilyName("Cascadia Code");
-            view.SetFontFamily("Consolas");
-            view.SetFontFamily("cascadia code");
+            view.SetFont("Consolas", 14);
+            view.SetFont("cascadia code", 14);
 
             Assert.Equal(expected, view.FontFamilyName);
-            Assert.Equal(expected, view.CreateSettingsSnapshot().FontFamilyName);
         });
     }
 }

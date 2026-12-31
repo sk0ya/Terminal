@@ -44,18 +44,6 @@ public partial class TerminalTabView
         }
     }
 
-    /// <summary>画面上の点にある行が出た時刻（UTC）。行が無い・時刻を持たないなら null。</summary>
-    public DateTime? GetLineTimeAt(Point pointInTerminal)
-    {
-        if (!TerminalOutput.TryGetTextPositionFromPoint(pointInTerminal, out int displayLine, out _))
-        {
-            return null;
-        }
-
-        long ticks = _terminalBuffer.GetLineWrittenAtTicks(DisplayToBufferLine(displayLine));
-        return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
-    }
-
     /// <summary>
     /// その時刻以降に出た最初の行を、画面の上端へ出す（その頃の出力へ飛ぶ）。追従は止める。
     /// その時刻以降の行が無ければ何もしないで false。

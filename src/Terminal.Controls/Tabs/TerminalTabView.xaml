@@ -344,15 +344,6 @@
                     </rendering:TerminalSurfaceControl>
                 </ScrollViewer>
 
-                <!-- Frame shown while this pane's input is broadcast to the other panes. -->
-                <Border x:Name="BroadcastIndicatorOverlay"
-                        Panel.ZIndex="4"
-                        Visibility="Collapsed"
-                        IsHitTestVisible="False"
-                        Focusable="False"
-                        BorderThickness="2"
-                        BorderBrush="{DynamicResource HistoryPopupAccentBrush}" />
-
                 <!-- コピーモード：今そのモードにいることと、次に押せるキー。検索のときは語を打つ欄に替わる。 -->
                 <Border x:Name="CopyModeOverlay"
                         Panel.ZIndex="5"
@@ -421,13 +412,6 @@
                                    Foreground="{DynamicResource HistoryPopupForegroundBrush}" />
                     </DockPanel>
                 </Border>
-
-                <!-- Visual bell: flashed over the terminal area when BellStyle includes Visual. -->
-                <Border x:Name="BellFlashOverlay"
-                        Panel.ZIndex="4"
-                        Opacity="0"
-                        IsHitTestVisible="False"
-                        Focusable="False" />
 
                 <!-- Ticks over the vertical scrollbar: prompts, failed commands, find matches. -->
                 <rendering:TerminalScrollMarkerBar x:Name="ScrollMarkerBar"

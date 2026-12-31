@@ -19,7 +19,7 @@ public partial class TerminalTabView
     private DispatcherTimer? _hintNoticeTimer;
 
     /// <summary>Whether hint mode is showing labels.</summary>
-    public bool IsHintModeActive => _hintSelection is not null;
+    internal bool IsHintModeActive => _hintSelection is not null;
 
     /// <summary>
     /// Labels the copyable targets in the viewport. Returns false (and stays out of hint mode) when
@@ -47,7 +47,7 @@ public partial class TerminalTabView
     }
 
     /// <summary>Leaves hint mode without choosing anything.</summary>
-    public void ExitHintMode()
+    internal void ExitHintMode()
     {
         if (_hintSelection is null)
         {
@@ -175,7 +175,7 @@ public partial class TerminalTabView
                 multilinePasteApproved: true);
             if (action is { Kind: TerminalPasteActionKind.Send, Text: not null })
             {
-                _ = SendUserInput(action.Text, TerminalInputOrigin.FromPaste(text));
+                _ = SendUserInput(action.Text);
             }
         }
     }

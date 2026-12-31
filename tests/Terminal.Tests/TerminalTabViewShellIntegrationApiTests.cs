@@ -8,23 +8,6 @@ namespace Terminal.Tests;
 public sealed class TerminalTabViewShellIntegrationApiTests
 {
     [Fact]
-    public void ShellIntegrationInjectionEnabledRoundTrips()
-    {
-        StaTestRunner.Run(() =>
-        {
-            // The constructor seeds the value from the saved app settings, so only
-            // the setter/getter contract is asserted here.
-            var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
-
-            view.ShellIntegrationInjectionEnabled = false;
-            Assert.False(view.ShellIntegrationInjectionEnabled);
-
-            view.ShellIntegrationInjectionEnabled = true;
-            Assert.True(view.ShellIntegrationInjectionEnabled);
-        });
-    }
-
-    [Fact]
     public void IsStatusBarVisibleRoundTrips()
     {
         StaTestRunner.Run(() =>
@@ -129,20 +112,6 @@ public sealed class TerminalTabViewShellIntegrationApiTests
             Assert.All(events.Where(e => e.Phase is ShellCommandPhase.PromptStart or ShellCommandPhase.CommandStart),
                 e => Assert.Null(e.CommandLine));
             Assert.Single(recorded);   // 履歴側は連続重複をまとめる
-        });
-    }
-
-    [Fact]
-    public void IsStickyScrollEnabledDefaultsTrueAndRoundTrips()
-    {
-        StaTestRunner.Run(() =>
-        {
-            var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
-
-            Assert.True(view.IsStickyScrollEnabled);
-            view.IsStickyScrollEnabled = false;
-            Assert.False(view.IsStickyScrollEnabled);
-            Assert.Null(view.StickyCommandLine);
         });
     }
 }

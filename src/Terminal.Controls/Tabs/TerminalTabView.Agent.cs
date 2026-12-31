@@ -25,7 +25,7 @@ public partial class TerminalTabView
     /// meaning <see cref="RunCommandAsync"/> can detect command completion precisely.
     /// When false, a sentinel fallback is used for known shells.
     /// </summary>
-    public bool IsShellIntegrationActive => _agentCommands.ShellIntegrationObserved;
+    internal bool IsShellIntegrationActive => _agentCommands.ShellIntegrationObserved;
 
     /// <summary>
     /// Sends a command to the interactive shell, waits for it to finish, and returns the

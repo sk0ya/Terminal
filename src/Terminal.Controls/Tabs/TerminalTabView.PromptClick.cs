@@ -78,23 +78,11 @@ public partial class TerminalTabView
         }
 
         Key key = steps > 0 ? Key.Right : Key.Left;
-        if (EncodeKeyForMirror(key, ModifierKeys.None) is not { } sequence)
+        if (EncodePlainKey(key) is not { } sequence)
         {
             return false;
         }
 
-        int count = Math.Abs(steps);
-        if (!SendTerminalInput(string.Concat(Enumerable.Repeat(sequence, count))))
-        {
-            return false;
-        }
-
-        // 一斉入力の相手には、キーを 1 つずつ押したのと同じに伝える（相手の側の符号で送り直される）。
-        for (int index = 0; index < count; index++)
-        {
-            RaiseUserInputSent(sequence, TerminalInputOrigin.FromKey(key, ModifierKeys.None));
-        }
-
-        return true;
+        return SendTerminalInput(string.Concat(Enumerable.Repeat(sequence, Math.Abs(steps))));
     }
 }

@@ -194,12 +194,12 @@ public sealed class TerminalHistoryCoordinatorTests
         coordinator.Record("session");
         int loadCount = 0;
 
-        coordinator.SeedOnce(enabled: true, () =>
+        coordinator.SeedOnce(() =>
         {
             loadCount++;
             return ["older", "session"];
         });
-        coordinator.SeedOnce(enabled: true, () =>
+        coordinator.SeedOnce(() =>
         {
             loadCount++;
             return ["unexpected"];
@@ -211,40 +211,18 @@ public sealed class TerminalHistoryCoordinatorTests
     }
 
     [Fact]
-    public void DisabledSeedAttemptIsConsumedWithoutLoadingHistory()
-    {
-        var coordinator = new TerminalHistoryCoordinator(limit: 10);
-        int loadCount = 0;
-
-        coordinator.SeedOnce(enabled: false, () =>
-        {
-            loadCount++;
-            return ["unexpected"];
-        });
-        coordinator.SeedOnce(enabled: true, () =>
-        {
-            loadCount++;
-            return ["also-unexpected"];
-        });
-
-        Assert.Equal(0, loadCount);
-        Assert.Empty(coordinator.History);
-        Assert.True(coordinator.IsSeeded);
-    }
-
-    [Fact]
     public void LoaderFailureConsumesSeedAttemptAndPreventsRetry()
     {
         var coordinator = new TerminalHistoryCoordinator(limit: 10);
         int loadCount = 0;
 
-        Assert.Throws<InvalidOperationException>(() => coordinator.SeedOnce(enabled: true, () =>
+        Assert.Throws<InvalidOperationException>(() => coordinator.SeedOnce(() =>
         {
             loadCount++;
             throw new InvalidOperationException("read failed");
         }));
 
-        coordinator.SeedOnce(enabled: true, () =>
+        coordinator.SeedOnce(() =>
         {
             loadCount++;
             return ["unexpected"];
@@ -262,9 +240,7 @@ public sealed class TerminalHistoryCoordinatorTests
         coordinator.Record("session-a");
         coordinator.Record("shared");
 
-        coordinator.SeedOnce(
-            enabled: true,
-            () => ["trimmed", "old-a", "shared", "old-b", "old-a"]);
+        coordinator.SeedOnce(() => ["trimmed", "old-a", "shared", "old-b", "old-a"]);
 
         Assert.Equal(["old-b", "old-a", "session-a", "shared"], coordinator.History);
     }

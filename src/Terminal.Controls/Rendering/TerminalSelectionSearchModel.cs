@@ -196,71 +196,6 @@ internal sealed class TerminalSelectionSearchModel
 
     private static readonly TimeSpan PatternTimeout = TimeSpan.FromMilliseconds(250);
 
-    public static int CountMatches(
-        IReadOnlyList<TerminalSelectionLine> lines,
-        string query,
-        StringComparison comparison)
-    {
-        if (string.IsNullOrEmpty(query))
-        {
-            return 0;
-        }
-
-        int count = 0;
-        for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
-        {
-            string text = lines[lineIndex].Text;
-            for (int index = 0; index < text.Length;)
-            {
-                int found = text.IndexOf(query, index, comparison);
-                if (found < 0)
-                {
-                    break;
-                }
-
-                count++;
-                index = found + query.Length;
-            }
-        }
-
-        return count;
-    }
-
-    public static bool TryFindNext(
-        IReadOnlyList<TerminalSelectionLine> lines,
-        TerminalTextRange? selection,
-        string query,
-        StringComparison comparison,
-        bool forward,
-        out TerminalTextRange match,
-        out bool wrapped)
-    {
-        match = default;
-        wrapped = false;
-        if (string.IsNullOrEmpty(query) || lines.Count == 0)
-        {
-            return false;
-        }
-
-        TerminalTextRange? normalized = Normalize(selection);
-        TerminalTextPosition start = forward
-            ? normalized?.End ?? new TerminalTextPosition(0, 0)
-            : normalized?.Start ?? new TerminalTextPosition(lines.Count - 1, lines[^1].Text.Length);
-
-        if (forward ? TryFindForward(lines, start, query, comparison, out match)
-                    : TryFindBackward(lines, start, query, comparison, out match))
-        {
-            return true;
-        }
-
-        TerminalTextPosition wrapStart = forward
-            ? new TerminalTextPosition(0, 0)
-            : new TerminalTextPosition(lines.Count - 1, lines[^1].Text.Length);
-        wrapped = forward ? TryFindForward(lines, wrapStart, query, comparison, out match)
-                          : TryFindBackward(lines, wrapStart, query, comparison, out match);
-        return wrapped;
-    }
-
     public static string ExtractText(
         IReadOnlyList<TerminalSelectionLine> lines,
         TerminalTextRange? selection,
@@ -341,48 +276,6 @@ internal sealed class TerminalSelectionSearchModel
         : value >= int.MaxValue
             ? int.MaxValue
             : (int)value;
-
-    private static bool TryFindForward(IReadOnlyList<TerminalSelectionLine> lines, TerminalTextPosition start,
-        string query, StringComparison comparison, out TerminalTextRange range)
-    {
-        start = ClampPosition(lines, start);
-        for (int lineIndex = start.LineIndex; lineIndex < lines.Count; lineIndex++)
-        {
-            string text = lines[lineIndex].Text;
-            int searchStart = lineIndex == start.LineIndex ? start.TextIndex : 0;
-            int found = text.IndexOf(query, searchStart, comparison);
-            if (found >= 0)
-            {
-                range = CreateRange(lineIndex, found, query.Length);
-                return true;
-            }
-        }
-
-        range = default;
-        return false;
-    }
-
-    private static bool TryFindBackward(IReadOnlyList<TerminalSelectionLine> lines, TerminalTextPosition start,
-        string query, StringComparison comparison, out TerminalTextRange range)
-    {
-        start = ClampPosition(lines, start);
-        for (int lineIndex = start.LineIndex; lineIndex >= 0; lineIndex--)
-        {
-            string text = lines[lineIndex].Text;
-            int limit = lineIndex == start.LineIndex ? start.TextIndex : text.Length;
-            for (int index = limit - query.Length; index >= 0; index--)
-            {
-                if (string.Compare(text, index, query, 0, query.Length, comparison) == 0)
-                {
-                    range = CreateRange(lineIndex, index, query.Length);
-                    return true;
-                }
-            }
-        }
-
-        range = default;
-        return false;
-    }
 
     private static TerminalTextRange CreateRange(int lineIndex, int start, int length) => new(
         new TerminalTextPosition(lineIndex, start),

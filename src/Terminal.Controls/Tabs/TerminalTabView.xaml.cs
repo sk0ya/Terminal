@@ -75,7 +75,6 @@ public partial class TerminalTabView : UserControl
     private readonly string _initialWorkingDirectory;
     private bool _hasStartedInitialSession;
     private readonly TerminalCommandNavigationCoordinator _commandNavigation = new();
-    private readonly TerminalTaskbarProgressCoordinator _taskbarProgress = new();
     private bool _isShellCommandExecuting;
     // Whether the terminal (surface or its input proxy) has keyboard focus; an unfocused cursor is drawn hollow.
     private bool _isTerminalFocused;
@@ -143,32 +142,6 @@ public partial class TerminalTabView : UserControl
     public IReadOnlyList<string> CommandHistory => _historyState.History;
 
     /// <summary>
-    /// When true (default), the first time the Ctrl+R history search opens for a
-    /// PowerShell session, the tab seeds <see cref="CommandHistory"/> from
-    /// PSReadLine's persistent on-disk history so commands from previous
-    /// sessions are searchable. Set to false to keep history limited to commands
-    /// observed in the current session.
-    /// </summary>
-    public bool PSReadLineHistorySeedingEnabled { get; set; } = true;
-
-    /// <summary>
-    /// Merges <paramref name="commands"/> (oldest first) into
-    /// <see cref="CommandHistory"/>, deduplicating so the most recent occurrence
-    /// wins. Lets a host pre-load history from its own store. Suppresses the
-    /// automatic PSReadLine seeding for this tab.
-    /// </summary>
-    public void LoadCommandHistory(IEnumerable<string> commands)
-    {
-        ArgumentNullException.ThrowIfNull(commands);
-        _historyState.MarkSeeded();
-        _historyState.MergeSeedHistory([.. commands]);
-        if (HistoryPopup.IsOpen)
-        {
-            UpdateHistoryResults();
-        }
-    }
-
-    /// <summary>
     /// Raised when a terminal hyperlink (OSC 8) is activated, before the default browser launch.
     /// A host may set <see cref="TerminalHyperlinkActivatedEventArgs.Handled"/> to <c>true</c> to
     /// take over opening the link (e.g. route it to an in-app browser); otherwise the URL is opened
@@ -208,12 +181,6 @@ public partial class TerminalTabView : UserControl
     /// </summary>
     public event EventHandler<TaskbarProgressChangedEventArgs>? TaskbarProgressChanged;
 
-    /// <summary>直近に受信したタスクバー進捗の状態。タブ切替時にホストが読み出せる。</summary>
-    public TaskbarProgressState CurrentTaskbarProgressState => _taskbarProgress.Current.State;
-
-    /// <summary>直近に受信したタスクバー進捗率（0–100）。</summary>
-    public int CurrentTaskbarProgress => _taskbarProgress.Current.Progress;
-
     /// <summary>
     /// 端末の中のプログラムが OSC 7501（Program Status Protocol）で申告した状態が変わったときに発火する
     /// （ディスパッチャスレッド）。Claude Code は作業中・承認待ち・入力待ちを、ビルドやデプロイの道具は進捗と
@@ -237,26 +204,6 @@ public partial class TerminalTabView : UserControl
     /// <see cref="TerminalNotificationEventArgs.Handled"/> を true にしてトーストを止める。画面の再生（再接続）では発火しない。
     /// </summary>
     public event EventHandler<TerminalNotificationEventArgs>? NotificationReceived;
-
-    /// <summary>
-    /// 直近のベルがまだ確認（このタブの表示）されていないかどうか。ホストがタブヘッダの
-    /// ベルインジケータ表示に用い、タブがアクティブになったら <see cref="ClearPendingBell"/> でクリアする。
-    /// </summary>
-    public bool HasPendingBell { get; private set; }
-
-    /// <summary>
-    /// Whether closing this view can interrupt useful work. Integrated shells only report busy
-    /// while a command is between OSC 133 C/D markers; an unintegrated live session is treated
-    /// conservatively because prompt-idle state cannot be distinguished from a running command.
-    /// </summary>
-    public bool RequiresCloseConfirmation =>
-        _session is not null && (!IsShellIntegrationActive || _isShellCommandExecuting);
-
-    /// <summary>未確認ベル状態をクリアする。ホストがタブをアクティブ表示した時点で呼ぶ。</summary>
-    public void ClearPendingBell()
-    {
-        HasPendingBell = false;
-    }
 
     public TerminalTabView(string? commandLine = null, string? workingDirectory = null)
     {
@@ -385,16 +332,6 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void OnActivated(object? sender, EventArgs e)
-    {
-        EmitFocusReport(focused: true);
-    }
-
-    private void OnDeactivated(object? sender, EventArgs e)
-    {
-        EmitFocusReport(focused: false);
-    }
-
     private async void StartButton_Click(object sender, RoutedEventArgs e)
     {
         _sessionOrchestrator.ResetRecoveryAttempts();
@@ -451,7 +388,7 @@ public partial class TerminalTabView : UserControl
 
     private void ClearButton_Click(object sender, RoutedEventArgs e)
     {
-        RenumberOutputTaps(_terminalBuffer.ClearScrollback);
+        _terminalBuffer.ClearScrollback();
         RequestDocumentRender();
         SetStatus("Cleared local scrollback.");
     }
@@ -915,19 +852,19 @@ public partial class TerminalTabView : UserControl
         {
             TerminalKeyboardActionKind.Copy => Execute(() => _ = CopySelectionToClipboard()),
             TerminalKeyboardActionKind.Paste => Execute(PasteFromClipboard),
-            TerminalKeyboardActionKind.ScrollPreviousCommand => ExecuteScrollAction(action, upward: true, KeyOrigin(e)),
-            TerminalKeyboardActionKind.ScrollNextCommand => ExecuteScrollAction(action, upward: false, KeyOrigin(e)),
+            TerminalKeyboardActionKind.ScrollPreviousCommand => ExecuteScrollAction(action, upward: true),
+            TerminalKeyboardActionKind.ScrollNextCommand => ExecuteScrollAction(action, upward: false),
             TerminalKeyboardActionKind.OpenHistory => Execute(OpenHistoryPanel),
             TerminalKeyboardActionKind.OpenFind => Execute(OpenFindPanel),
             TerminalKeyboardActionKind.LocalSelection => TerminalOutput.MoveKeyboardCursor(GetEffectiveKey(e), extend: true),
             TerminalKeyboardActionKind.QueueProxyFlush => Execute(QueuePendingProxyTextFlushAfterImeConfirm, handled: false),
             TerminalKeyboardActionKind.Interrupt => Execute(SendInterrupt),
-            TerminalKeyboardActionKind.SendText => action.Text is not null && SendUserInput(action.Text, KeyOrigin(e)),
+            TerminalKeyboardActionKind.SendText => action.Text is not null && SendUserInput(action.Text),
             _ => false
         };
     }
 
-    private bool ExecuteScrollAction(TerminalKeyboardAction action, bool upward, TerminalInputOrigin origin)
+    private bool ExecuteScrollAction(TerminalKeyboardAction action, bool upward)
     {
         if (TryScrollToAdjacentCommandLine(upward))
         {
@@ -939,7 +876,7 @@ public partial class TerminalTabView : UserControl
             _ = FlushInputProxyText();
         }
 
-        return action.Text is not null && SendUserInput(action.Text, origin);
+        return action.Text is not null && SendUserInput(action.Text);
     }
 
     private static bool Execute(Action action, bool handled = true)
@@ -1027,7 +964,7 @@ public partial class TerminalTabView : UserControl
         {
             ExitCopyMode(); // 折り返しが変わると、凍らせた画面の行はもう無い
             // 末尾を見ている間は、履歴の折り返し直しを手が止まるまで待つ。履歴を読んでいるときは見えている行なので待たない。
-            RenumberOutputTaps(() => _terminalBuffer.Resize(columns, rows, deferHistoryReflow: _viewportState.FollowOutput));
+            _terminalBuffer.Resize(columns, rows, deferHistoryReflow: _viewportState.FollowOutput);
             _historyReflowTimer.Stop();
             if (_terminalBuffer.IsHistoryReflowPending)
             {
@@ -1059,7 +996,7 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        RenumberOutputTaps(() => _terminalBuffer.CompleteHistoryReflow());
+        _terminalBuffer.CompleteHistoryReflow();
         RequestDocumentRender();
     }
 
@@ -1232,7 +1169,6 @@ public partial class TerminalTabView : UserControl
         session.OutputReceived -= OnOutputReceived;
         session.Exited -= OnProcessExited;
         AbortActiveAgentCommand();
-        AbortOutputTaps();
     }
 
     private void ResetViewForSessionStart()
@@ -1268,15 +1204,12 @@ public partial class TerminalTabView : UserControl
 
     private async Task<ITerminalSession> CreateSessionAsync(string commandLine, short columns, short rows, string workingDirectory)
     {
-        bool injectShellIntegration = ShellIntegrationInjectionEnabled;
         Func<TerminalSessionRequest, ITerminalSession>? sessionFactory = SessionFactory;
         int scrollbackLimit = _scrollbackLimit;
         return await Task.Run(() =>
         {
             TerminalAppSettings settings = TerminalAppSettings.Load();
-            string launchCommandLine = injectShellIntegration
-                ? ShellIntegration.PrepareLaunch(commandLine)
-                : commandLine;
+            string launchCommandLine = ShellIntegration.PrepareLaunch(commandLine);
             IReadOnlyDictionary<string, string?> environment = CreateTerminalEnvironmentVariables();
             ITerminalSession inner = sessionFactory is null
                 ? new ConPtySession(columns, rows, launchCommandLine, workingDirectory, environment)
@@ -1489,10 +1422,6 @@ public partial class TerminalTabView : UserControl
         }
 
         TryCompleteAgentSentinel();
-        if (!_terminalBuffer.IsReplaying)
-        {
-            PumpOutputTaps();
-        }
         if (_commandOutput.HasPending)
         {
             // Still painting after D (ConPTY paints text after forwarding the marker): wait for quiet.
@@ -1573,7 +1502,7 @@ public partial class TerminalTabView : UserControl
         _outputBatch.Clear();
     }
 
-    public bool SendTerminalInput(byte[] bytes)
+    private bool SendTerminalInput(byte[] bytes)
     {
         if (_session is null || bytes.Length == 0)
         {
@@ -1599,7 +1528,7 @@ public partial class TerminalTabView : UserControl
     /// Ctrl+L makes it obvious — it clears the screen and redraws the prompt at the top, and
     /// without this the old output just stays put as though the key did nothing. Mouse reporting
     /// and focus events deliberately do not come through here; they are not the human typing.</summary>
-    private bool SendUserInput(string text, TerminalInputOrigin? origin = null)
+    private bool SendUserInput(string text)
     {
         ExitCopyMode();
         if (!SendTerminalInput(text))
@@ -1607,7 +1536,6 @@ public partial class TerminalTabView : UserControl
             return false;
         }
 
-        RaiseUserInputSent(text, origin);
         ScrollToLiveScreen();
         return true;
     }
@@ -1679,7 +1607,7 @@ public partial class TerminalTabView : UserControl
 
         if (action is { Kind: TerminalPasteActionKind.Send, Text: not null })
         {
-            _ = SendUserInput(action.Text, TerminalInputOrigin.FromPaste(text));
+            _ = SendUserInput(action.Text);
         }
     }
 
@@ -2637,7 +2565,7 @@ public partial class TerminalTabView : UserControl
         _terminalBuffer.ShellHistoryPathReceived += TerminalBuffer_ShellHistoryPathReceived;
 
         // 新しいセッションはタスクバー進捗をクリアした状態から始める。
-        SetTaskbarProgress(_taskbarProgress.Clear());
+        RaiseTaskbarProgress(TaskbarProgressState.None, 0);
         // プログラムの申告も新しい画面（空の表）から。前のセッションの「承認待ち」を残さない。
         RaiseProgramStatusChanged();
     }
@@ -2725,28 +2653,27 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalBuffer_TaskbarProgressChanged(object? sender, Terminal.Buffer.TaskbarProgressEventArgs e)
     {
-        SetTaskbarProgress(_taskbarProgress.ApplyOscProgress(e.State, e.Progress));
+        TaskbarProgressState state = e.State switch
+        {
+            1 => TaskbarProgressState.Normal,
+            2 => TaskbarProgressState.Error,
+            3 => TaskbarProgressState.Indeterminate,
+            4 => TaskbarProgressState.Warning,
+            _ => TaskbarProgressState.None
+        };
+        RaiseTaskbarProgress(state, state is TaskbarProgressState.Indeterminate or TaskbarProgressState.None ? 0 : e.Progress);
     }
 
-    private void SetTaskbarProgress(TerminalTaskbarProgress progress)
+    private void RaiseTaskbarProgress(TaskbarProgressState state, int progress)
     {
-        TaskbarProgressChanged?.Invoke(
-            this,
-            new TaskbarProgressChangedEventArgs(progress.State, progress.Progress));
+        TaskbarProgressChanged?.Invoke(this, new TaskbarProgressChangedEventArgs(state, progress));
     }
 
     private void TerminalBuffer_BellReceived(object? sender, EventArgs e)
     {
         // Process はディスパッチャスレッドで実行されるため、そのまま UI 処理してよい。
-        HasPendingBell = true;
-        SignalBell();
-        BellRang?.Invoke(this, EventArgs.Empty);
-    }
-
-    // 可聴ベルの再生。将来的に設定でオン/オフできるよう、鳴動処理はこの一箇所に集約する。
-    private void PlayBell()
-    {
         System.Media.SystemSounds.Beep.Play();
+        BellRang?.Invoke(this, EventArgs.Empty);
     }
 
     // The buffer's RemovedHeadLineCount when the command marks were last brought up to date.
@@ -2794,7 +2721,6 @@ public partial class TerminalTabView : UserControl
         UpdateScrollMarkers();
 
         OnAgentShellCommandZone(e);
-        OnOutputTapShellZone(e);
         OnCommandOutputZone(e);
         RaiseShellCommandActivity(e);
         if (e.ZoneType == ShellCommandZoneType.PromptStart)
@@ -3129,16 +3055,6 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void EmitFocusReport(bool focused)
-    {
-        if (!_terminalBuffer.FocusReportingEnabled || !SupportsTerminalInput())
-        {
-            return;
-        }
-
-        _ = SendTerminalInput(focused ? "\u001b[I" : "\u001b[O");
-    }
-
     private bool TrySendMouseButtonEvent(MouseButtonEventArgs e, bool pressed)
     {
         TerminalMouseButton button = MapMouseButton(e.ChangedButton);
@@ -3310,11 +3226,11 @@ public partial class TerminalTabView : UserControl
         _terminalBuffer.MouseEncoding,
         _terminalBuffer.AlternateScrollEnabled,
         _terminalBuffer.IsAlternateScreenActive,
-        BuildAlternateScrollSequence(Key.Up),
-        BuildAlternateScrollSequence(Key.Down),
+        EncodePlainKey(Key.Up),
+        EncodePlainKey(Key.Down),
         GetTerminalMouseModifiers());
 
-    private string? BuildAlternateScrollSequence(Key key) =>
+    private string? EncodePlainKey(Key key) =>
         TerminalKeyChordTranslator.TranslateSpecialKey(
             key,
             ModifierKeys.None,

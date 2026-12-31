@@ -15,15 +15,9 @@ public partial class TerminalTabView
     private IntPtr _consoleOwnerWindow;
     private ITerminalSession? _consoleOwnerSession;
 
-    /// <summary>
-    /// Whether to make the window showing this view the owner of the session's console window (default on).
-    /// Only the bundled ConPTY supports it; with the inbox one this does nothing.
-    /// </summary>
-    public bool ReparentConsoleWindow { get; set; } = true;
-
     private void ApplyConsoleOwnerWindow()
     {
-        if (!ReparentConsoleWindow || _session is not { } session)
+        if (_session is not { } session)
         {
             return;
         }

@@ -15,30 +15,6 @@ namespace Terminal.Tests;
 public sealed class TerminalSurfaceControlTests
 {
     [Fact]
-    public void SurfaceCountsMatchesAndSelectsForward()
-    {
-        RunSta(() =>
-        {
-            var surface = CreateSurface();
-            surface.UpdateSnapshot(new AnsiTerminalBuffer.TerminalRenderSnapshot(
-            [
-                CreateLine("alpha beta"),
-                CreateLine("beta gamma")
-            ]));
-
-            Assert.Equal(2, surface.CountMatches("beta", StringComparison.Ordinal));
-
-            Assert.True(surface.TrySelectNextMatch("beta", StringComparison.Ordinal, forward: true, out bool wrapped));
-            Assert.False(wrapped);
-            Assert.Equal("beta", surface.GetSelectedText());
-
-            Assert.True(surface.TrySelectNextMatch("beta", StringComparison.Ordinal, forward: true, out wrapped));
-            Assert.False(wrapped);
-            Assert.Equal("beta", surface.GetSelectedText());
-        });
-    }
-
-    [Fact]
     public void SurfaceRendersInlineImagePixels()
     {
         RunSta(() =>
@@ -198,29 +174,6 @@ public sealed class TerminalSurfaceControlTests
     }
 
     [Fact]
-    public void SurfaceWrapsSearchBackward()
-    {
-        RunSta(() =>
-        {
-            var surface = CreateSurface();
-            surface.UpdateSnapshot(new AnsiTerminalBuffer.TerminalRenderSnapshot(
-            [
-                CreateLine("first"),
-                CreateLine("second"),
-                CreateLine("first")
-            ]));
-
-            Assert.True(surface.TrySelectNextMatch("first", StringComparison.Ordinal, forward: true, out bool wrapped));
-            Assert.False(wrapped);
-            Assert.Equal("first", surface.GetSelectedText());
-
-            Assert.True(surface.TrySelectNextMatch("first", StringComparison.Ordinal, forward: false, out wrapped));
-            Assert.True(wrapped);
-            Assert.Equal("first", surface.GetSelectedText());
-        });
-    }
-
-    [Fact]
     public void FindMatchesDoesNotChangeTheCurrentSelection()
     {
         RunSta(() =>
@@ -307,9 +260,8 @@ public sealed class TerminalSurfaceControlTests
 
             // Search and selection reach a line far outside the viewport, proving off-screen layouts
             // are produced on demand from the lightweight value snapshot.
-            Assert.Equal(1, surface.CountMatches("line-09999", StringComparison.Ordinal));
-            Assert.True(surface.TrySelectNextMatch("line-09999", StringComparison.Ordinal, forward: true, out bool wrapped));
-            Assert.False(wrapped);
+            Terminal.Tabs.TerminalMatch match = Assert.Single(surface.FindMatches("line-09999", StringComparison.Ordinal));
+            Assert.True(surface.SelectMatch(match.LineIndex, match.Column, match.Length));
             Assert.Equal("line-09999", surface.GetSelectedText());
         });
     }
@@ -330,7 +282,7 @@ public sealed class TerminalSurfaceControlTests
             ]));
 
             // Force every layout to be materialized.
-            surface.CountMatches("stable", StringComparison.Ordinal);
+            surface.FindMatches("stable", StringComparison.Ordinal);
             Assert.Equal(5, surface.CachedLineLayoutCount);
 
             // The next snapshot keeps the two stable top lines, changes the third, and drops the
@@ -493,7 +445,6 @@ public sealed class TerminalSurfaceControlTests
             // After clearing, GetSelectedText should return empty (no selection)
             Assert.Equal(string.Empty, surface.GetSelectedText());
             Assert.False(surface.HasSelection);
-
         });
     }
 
