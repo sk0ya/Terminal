@@ -20,16 +20,12 @@ public partial class TerminalTabView
     private const int ScrollbackLimit = 10_000;
     private const ModifierKeys ControlShift = ModifierKeys.Control | ModifierKeys.Shift;
 
-    private TerminalColorTheme _colorTheme = TerminalColorTheme.Default;
-
     private readonly TerminalFindCoordinator _findState = new();
 
-    public TerminalColorTheme ColorTheme => _colorTheme;
+    public TerminalColorTheme ColorTheme { get; private set; } = TerminalColorTheme.Default;
 
-    // The name asked for. TerminalOutput.FontFamily.Source may name a font file instead.
-    private string _fontFamilyName = TerminalFontCatalog.DefaultFontFamilyName;
-
-    public string FontFamilyName => _fontFamilyName;
+    /// <summary>The name asked for. TerminalOutput.FontFamily.Source may name a font file instead.</summary>
+    public string FontFamilyName { get; private set; } = TerminalFontCatalog.DefaultFontFamilyName;
 
     public double TerminalFontSize => TerminalOutput.FontSize;
 
@@ -47,11 +43,6 @@ public partial class TerminalTabView
     /// sessions alive across its own exit simply never disposes them on exit.
     /// </summary>
     public Func<TerminalSessionRequest, ITerminalSession>? SessionFactory { get; set; }
-
-    public void SetColorTheme(TerminalColorTheme theme)
-    {
-        ApplyColorTheme(theme);
-    }
 
     public void SetFont(string? fontFamilyName, double fontSize)
     {
@@ -87,10 +78,7 @@ public partial class TerminalTabView
                 break;
         }
 
-        if (action.Handled)
-        {
-            e.Handled = true;
-        }
+        e.Handled |= action.Handled;
     }
 
     private void FindTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -144,10 +132,7 @@ public partial class TerminalTabView
                 break;
         }
 
-        if (findAction.Handled)
-        {
-            e.Handled = true;
-        }
+        e.Handled |= findAction.Handled;
     }
 
     private bool TryRunWorkbenchShortcut(Key key, ModifierKeys modifiers)
@@ -196,9 +181,9 @@ public partial class TerminalTabView
     private void ApplyTerminalFontFamily(string? fontFamilyName)
     {
         string normalized = TerminalFontCatalog.NormalizeFontFamilyName(fontFamilyName);
-        if (!string.Equals(_fontFamilyName, normalized, StringComparison.Ordinal))
+        if (!string.Equals(FontFamilyName, normalized, StringComparison.Ordinal))
         {
-            _fontFamilyName = normalized;
+            FontFamilyName = normalized;
             FontFamily fontFamily = TerminalFontCatalog.CreateFontFamily(normalized);
             TerminalOutput.FontFamily = fontFamily;
             TerminalInputProxy.FontFamily = fontFamily;
@@ -208,11 +193,11 @@ public partial class TerminalTabView
         QueueTerminalViewportSizeUpdate();
     }
 
-    private void ApplyColorTheme(TerminalColorTheme theme)
+    public void SetColorTheme(TerminalColorTheme theme)
     {
         ArgumentNullException.ThrowIfNull(theme);
 
-        _colorTheme = theme;
+        ColorTheme = theme;
         _terminalBuffer.ApplyColorTheme(theme);
         Brush background = CreateFrozenBrush(theme.Background);
         Brush foreground = CreateFrozenBrush(theme.Foreground);
@@ -281,15 +266,7 @@ public partial class TerminalTabView
         RefreshFind(reseek: true);
     }
 
-    private void CloseFindPanel()
-    {
-        if (!FindPopup.IsOpen)
-        {
-            return;
-        }
-
-        FindPopup.IsOpen = false;
-    }
+    private void CloseFindPanel() => FindPopup.IsOpen = false;
 
     private void FindPopup_Opened(object sender, EventArgs e)
     {
@@ -327,77 +304,37 @@ public partial class TerminalTabView
     // ければ現在インデックスを維持して現在一致を選び直す。空検索語・不一致はカウント表示のみ更新。
     private void RefreshFind(bool reseek)
     {
-        RefreshFindCore(reseek);
-        UpdateScrollMarkers();
+        if (FindPopup.IsOpen)
+        {
+            UpdateFind(matches => _findState.Refresh(matches, reseek));
+        }
     }
 
-    private void RefreshFindCore(bool reseek)
+    private void UpdateFind(Action<IReadOnlyList<TerminalMatch>> takeMatches)
     {
-        if (!FindPopup.IsOpen)
+        if (UpdateFindCriteria())
         {
-            return;
+            UnfoldFoldsMatchingFind();
+            takeMatches(FindSurfaceMatches());
         }
 
-        if (!UpdateFindCriteria())
+        if (_findState.CurrentMatch is { } match)
         {
-            TerminalOutput.ClearSelection();
-            FindCountText.Text = _findState.PositionText;
-            return;
+            // 選択ハイライト＋スクロール経路（TerminalSurfaceControl.SelectMatch）を再利用する。
+            CurrentSurface.SelectMatch(match.LineIndex, match.Column, match.Length);
+            _findState.MarkCurrentMatchApplied();
         }
-
-        UnfoldFoldsMatchingFind();
-        _findState.Refresh(FindSurfaceMatches(), reseek);
-        if (_findState.Status == TerminalFindStatus.NoMatch)
+        else
         {
             TerminalOutput.ClearSelection();
-            FindCountText.Text = _findState.PositionText;
-            return;
         }
 
-        ApplyCurrentFindMatch();
+        FindCountText.Text = _findState.PositionText;
+        UpdateScrollMarkers();
     }
 
     // Enter / F3（＋Shift）やナビゲーションボタンからの「次/前」移動。
-    private void MoveFind(bool forward)
-    {
-        MoveFindCore(forward);
-        UpdateScrollMarkers();
-    }
-
-    private void MoveFindCore(bool forward)
-    {
-        if (!UpdateFindCriteria())
-        {
-            TerminalOutput.ClearSelection();
-            FindCountText.Text = _findState.PositionText;
-            return;
-        }
-
-        UnfoldFoldsMatchingFind();
-        _findState.Move(FindSurfaceMatches(), forward);
-        if (_findState.Status == TerminalFindStatus.NoMatch)
-        {
-            TerminalOutput.ClearSelection();
-            FindCountText.Text = _findState.PositionText;
-            return;
-        }
-
-        ApplyCurrentFindMatch();
-    }
-
-    // 現在インデックスの一致を選択ハイライトし、可視範囲へスクロールしてカウント表示を更新する。
-    // 選択ハイライト＋スクロール経路（TerminalSurfaceControl.SelectMatch）を再利用する。
-    private void ApplyCurrentFindMatch()
-    {
-        if (_findState.CurrentMatch is not TerminalMatch match)
-        {
-            return;
-        }
-
-        CurrentSurface.SelectMatch(match.LineIndex, match.Column, match.Length);
-        _findState.MarkCurrentMatchApplied();
-        FindCountText.Text = _findState.PositionText;
-    }
+    private void MoveFind(bool forward) => UpdateFind(matches => _findState.Move(matches, forward));
 
     /// <summary>
     /// ターミナルバッファ内の <paramref name="query"/> 一致をすべて列挙する。ホストアプリ
@@ -405,18 +342,10 @@ public partial class TerminalTabView
     /// </summary>
     /// <param name="query">検索文字列。空・空白なら空配列を返す。</param>
     /// <param name="caseSensitive">大文字小文字を区別するか。</param>
-    public IReadOnlyList<TerminalMatch> FindMatches(string query, bool caseSensitive)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            return Array.Empty<TerminalMatch>();
-        }
-
-        StringComparison comparison = caseSensitive
-            ? StringComparison.Ordinal
-            : StringComparison.OrdinalIgnoreCase;
-        return CurrentSurface.FindMatches(query, comparison);
-    }
+    public IReadOnlyList<TerminalMatch> FindMatches(string query, bool caseSensitive) =>
+        string.IsNullOrWhiteSpace(query)
+            ? []
+            : CurrentSurface.FindMatches(query, caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// <see cref="FindMatches(string, bool)"/> の正規表現対応版。<paramref name="useRegex"/> が true なら
@@ -572,21 +501,6 @@ public partial class TerminalTabView
         return block;
     }
 
-    /// <summary>
-    /// fzf-style fuzzy match: every character of <paramref name="query"/> must
-    /// appear in <paramref name="text"/> in order (case-insensitive). Scores
-    /// higher for matches that are consecutive, at the start, or after a word
-    /// boundary. Returns the matched character indices for highlighting.
-    /// </summary>
-    internal static bool TryFuzzyMatch(string text, string query, out int score, out IReadOnlyList<int> matchedIndices)
-    {
-        return TerminalHistoryCoordinator.TryFuzzyMatch(
-            text,
-            query,
-            out score,
-            out matchedIndices);
-    }
-
     private void HistorySearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (HistoryPopup.IsOpen)
@@ -613,10 +527,7 @@ public partial class TerminalTabView
                 break;
         }
 
-        if (action.Handled)
-        {
-            e.Handled = true;
-        }
+        e.Handled |= action.Handled;
     }
 
     private void MoveHistorySelection(int delta)

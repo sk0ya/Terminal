@@ -87,14 +87,15 @@ public sealed class TerminalTabViewOverlayTests
     [InlineData(true, true, true)]
     public void ShouldUseProxyCaretRequiresActiveImeComposition(bool hasPendingProxyText, bool imeCompositionActive, bool expected)
     {
-        var method = typeof(TerminalTabView).GetMethod(
-            "ShouldUseProxyCaret",
-            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(method);
+        var ime = new TerminalImeInputCoordinator();
+        if (imeCompositionActive)
+        {
+            ime.BeginOrUpdateComposition();
+        }
 
-        bool result = (bool)method!.Invoke(null, [hasPendingProxyText, imeCompositionActive])!;
+        ime.OnProxyTextChanged(hasPendingProxyText);
 
-        Assert.Equal(expected, result);
+        Assert.Equal(expected, ime.ShouldUseProxyCaret);
     }
 
     [Theory]

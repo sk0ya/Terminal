@@ -112,6 +112,6 @@ public partial class TerminalTabView
             CopyCommandOutput(output);
         }
 
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
     }
 }

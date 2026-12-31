@@ -228,7 +228,7 @@ public partial class TerminalTabView : UserControl
         _builtinContextMenuItemCount = TerminalOutput.ContextMenu?.Items.Count ?? 0;
         InputMethod.SetIsInputMethodEnabled(TerminalOutput, false);
         InputMethod.SetIsInputMethodSuspended(TerminalOutput, true);
-        ApplyColorTheme(TerminalColorTheme.Default);
+        SetColorTheme(ColorTheme);
         UpdateWindowTitle();
 
         _sessionWatchdog.Interval = TimeSpan.FromSeconds(1);
@@ -246,25 +246,14 @@ public partial class TerminalTabView : UserControl
         _historyReflowTimer.Tick += (_, _) => CompleteHistoryReflow();
         _commandOutputSettleTimer.Tick += CommandOutputSettleTimer_Tick;
 
-        TerminalOutput.HyperlinkActivated += TerminalOutput_HyperlinkActivated;
+        TerminalOutput.HyperlinkActivated += (_, e) => OpenHyperlink(e);
         TerminalOutput.HyperlinkDragStarting += (_, e) => HyperlinkDragStarting?.Invoke(this, e);
-        TerminalInputProxy.AddHandler(TextCompositionManager.PreviewTextInputStartEvent, new TextCompositionEventHandler(TerminalInputProxy_PreviewTextInputStart), handledEventsToo: true);
-        TerminalInputProxy.AddHandler(TextCompositionManager.PreviewTextInputUpdateEvent, new TextCompositionEventHandler(TerminalInputProxy_PreviewTextInputUpdate), handledEventsToo: true);
+        TerminalInputProxy.AddHandler(TextCompositionManager.PreviewTextInputStartEvent, new TextCompositionEventHandler(TerminalInputProxy_CompositionChanged), handledEventsToo: true);
+        TerminalInputProxy.AddHandler(TextCompositionManager.PreviewTextInputUpdateEvent, new TextCompositionEventHandler(TerminalInputProxy_CompositionChanged), handledEventsToo: true);
         TerminalInputProxy.AddHandler(TextCompositionManager.TextInputEvent, new TextCompositionEventHandler(TerminalInputProxy_TextInput), handledEventsToo: true);
         TerminalInputProxy.AddHandler(TextCompositionManager.PreviewTextInputEvent, new TextCompositionEventHandler(TerminalInputProxy_PreviewTextInput));
 
-        _terminalBuffer.InputSequenceGenerated += TerminalBuffer_InputSequenceGenerated;
-        _terminalBuffer.ClipboardSetRequested += TerminalBuffer_ClipboardSetRequested;
-        _terminalBuffer.ClipboardQueryRequested += TerminalBuffer_ClipboardQueryRequested;
-        _terminalBuffer.CurrentDirectoryChanged += TerminalBuffer_CurrentDirectoryChanged;
-        _terminalBuffer.DesktopNotificationRequested += TerminalBuffer_DesktopNotificationRequested;
-        _terminalBuffer.ImageReceived += TerminalBuffer_ImageReceived;
-        _terminalBuffer.TaskbarProgressChanged += TerminalBuffer_TaskbarProgressChanged;
-        _terminalBuffer.ProgramStatusChanged += TerminalBuffer_ProgramStatusChanged;
-        _terminalBuffer.BellReceived += TerminalBuffer_BellReceived;
-        _terminalBuffer.ShellCommandZoneReceived += TerminalBuffer_ShellCommandZoneReceived;
-        _terminalBuffer.ShellCommandLineReceived += TerminalBuffer_ShellCommandLineReceived;
-        _terminalBuffer.ShellHistoryPathReceived += TerminalBuffer_ShellHistoryPathReceived;
+        WireTerminalBuffer();
 
         _terminalBuffer.PixelMetricsProvider = MeasurePixelMetrics;
         TerminalOutput.LineTextExpander = ExpandFoldSummaryLine;
@@ -328,8 +317,6 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void TerminalOutput_HyperlinkActivated(object? sender, TerminalHyperlinkActivatedEventArgs e) => OpenHyperlink(e);
-
     /// <summary>Opens a link through the host, or with the OS shell. False when nothing could open it.</summary>
     private bool OpenHyperlink(TerminalHyperlinkActivatedEventArgs e)
     {
@@ -367,9 +354,9 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        if (IsRightClick(e))
+        if (e.ChangedButton == MouseButton.Right)
         {
-            QueueTerminalInputFocus();
+            FocusTerminalInput();
             return;
         }
 
@@ -391,7 +378,7 @@ public partial class TerminalTabView : UserControl
         if (TrySendMouseButtonEvent(e, pressed: true))
         {
             TryCaptureTerminalMouse();
-            QueueTerminalInputFocus();
+            FocusTerminalInput();
             e.Handled = true;
             return;
         }
@@ -407,7 +394,7 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        if (IsRightClick(e))
+        if (e.ChangedButton == MouseButton.Right)
         {
             _mouseState.EndLocalSelection();
             // Right-click pastes when nothing is selected; Shift+right-click opens the menu instead
@@ -415,7 +402,7 @@ public partial class TerminalTabView : UserControl
             if (!TerminalOutput.HasSelection && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 PasteFromClipboard();
-                QueueTerminalInputFocus();
+                FocusTerminalInput();
                 e.Handled = true;
             }
 
@@ -435,11 +422,11 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
         CompletePromptClick(e);
 
         bool handled = TrySendMouseButtonEvent(e, pressed: false);
-        ReleaseTerminalMouseCaptureIfIdle();
+        ReleaseTerminalMouseCapture(force: false);
         if (handled)
         {
             e.Handled = true;
@@ -469,11 +456,6 @@ public partial class TerminalTabView : UserControl
 
             e.Handled = true;
         }
-    }
-
-    private static bool IsRightClick(MouseButtonEventArgs e)
-    {
-        return e.ChangedButton == MouseButton.Right;
     }
 
     private void TerminalOutput_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -522,13 +504,13 @@ public partial class TerminalTabView : UserControl
     private void CopySelectionMenuItem_Click(object sender, RoutedEventArgs e)
     {
         CopySelectionToClipboard();
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
     }
 
     private void PasteMenuItem_Click(object sender, RoutedEventArgs e)
     {
         PasteFromClipboard();
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
     }
 
     private bool IsCtrlOnHyperlink(MouseButtonEventArgs e)
@@ -600,13 +582,7 @@ public partial class TerminalTabView : UserControl
         UpdateTerminalFocusState(focused: false);
     }
 
-    private void TerminalInputProxy_PreviewTextInputStart(object sender, TextCompositionEventArgs e)
-    {
-        _imeInput.BeginOrUpdateComposition();
-        QueueOverlayStateUpdate();
-    }
-
-    private void TerminalInputProxy_PreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
+    private void TerminalInputProxy_CompositionChanged(object sender, TextCompositionEventArgs e)
     {
         _imeInput.BeginOrUpdateComposition();
         QueueOverlayStateUpdate();
@@ -614,39 +590,31 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalInputProxy_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (!_imeInput.OnProxyTextChanged(HasPendingProxyText()))
+        if (_imeInput.OnProxyTextChanged(HasPendingProxyText()))
         {
-            return;
+            QueueOverlayStateUpdate();
         }
-
-        QueueOverlayStateUpdate();
     }
 
     private void TerminalInputProxy_SelectionChanged(object sender, RoutedEventArgs e)
     {
-        if (!_imeInput.ShouldProcessSelectionChange())
+        if (!_imeInput.IsResettingProxyText)
         {
-            return;
+            QueueOverlayStateUpdate();
         }
-
-        QueueOverlayStateUpdate();
     }
 
     private void TerminalInputProxy_TextInput(object sender, TextCompositionEventArgs e)
     {
-        ImeCommitAction action = _imeInput.Commit(HasPendingProxyText());
-        if (action == ImeCommitAction.None)
+        switch (_imeInput.Commit(HasPendingProxyText()))
         {
-            return;
+            case ImeCommitAction.UpdateOverlay:
+                QueueOverlayStateUpdate();
+                break;
+            case ImeCommitAction.ScheduleCommittedFlush:
+                _ = Dispatcher.BeginInvoke(FlushCommittedProxyText, DispatcherPriority.Input);
+                break;
         }
-
-        if (action == ImeCommitAction.UpdateOverlay)
-        {
-            QueueOverlayStateUpdate();
-            return;
-        }
-
-        _ = Dispatcher.BeginInvoke(FlushCommittedProxyText, DispatcherPriority.Input);
     }
 
     private void FlushCommittedProxyText()
@@ -833,20 +801,9 @@ public partial class TerminalTabView : UserControl
         return handled;
     }
 
-    private bool IsImeInputInProgress(KeyEventArgs e)
-    {
-        if (HasPendingProxyText())
-        {
-            return true;
-        }
-
-        Key key = GetEffectiveKey(e);
-        return key == Key.ImeProcessed ||
-            key == Key.ImeConvert ||
-            key == Key.ImeNonConvert ||
-            key == Key.ImeAccept ||
-            key == Key.ImeModeChange;
-    }
+    private bool IsImeInputInProgress(KeyEventArgs e) =>
+        HasPendingProxyText() ||
+        GetEffectiveKey(e) is Key.ImeProcessed or Key.ImeConvert or Key.ImeNonConvert or Key.ImeAccept or Key.ImeModeChange;
 
     private void OnTerminalOutputSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -895,7 +852,6 @@ public partial class TerminalTabView : UserControl
             RequestDocumentRender(immediate: renderNow);
         }
 
-        bool hasSession = _session is not null;
         SyncSessionSize();
     }
 
@@ -1009,7 +965,7 @@ public partial class TerminalTabView : UserControl
 
     private void ResetViewForSessionStart()
     {
-        ClearPendingOutput();
+        _outputBatch.Clear();
         StopSynchronizedUpdateWatchdog();
         ReleaseTerminalMouseCapture(force: true);
         ResetInputProxyText();
@@ -1025,7 +981,7 @@ public partial class TerminalTabView : UserControl
 
     private void ResetViewForSessionStop()
     {
-        ClearPendingOutput();
+        _outputBatch.Clear();
         StopSynchronizedUpdateWatchdog();
         ForceEndTransientModesAndRender();
         ReleaseTerminalMouseCapture(force: true);
@@ -1071,25 +1027,18 @@ public partial class TerminalTabView : UserControl
 
     private void OnOutputReceived(object? sender, string text)
     {
-        if (sender is not ITerminalSession session || !_sessionOrchestrator.IsCurrent(session))
+        if (sender is ITerminalSession session && _sessionOrchestrator.IsCurrent(session) && _outputBatch.Enqueue(text))
         {
-            return;
+            _ = Dispatcher.BeginInvoke(() => FlushPendingOutput(), DispatcherPriority.Normal);
         }
-
-        QueueTerminalOutput(text);
     }
 
     private void OnProcessExited(object? sender, int exitCode)
     {
-        if (sender is not ITerminalSession session)
+        if (sender is ITerminalSession session)
         {
-            return;
+            _ = Dispatcher.InvokeAsync(() => HandleProcessExitedAsync(session), DispatcherPriority.Normal);
         }
-
-        _ = Dispatcher.InvokeAsync(() =>
-        {
-            _ = HandleProcessExitedAsync(session);
-        }, DispatcherPriority.Normal);
     }
 
     private Task HandleProcessExitedAsync(ITerminalSession session)
@@ -1107,27 +1056,13 @@ public partial class TerminalTabView : UserControl
 
     private void CursorBlinkTimer_Tick(object? sender, EventArgs e)
     {
-        bool nextVisible;
-        if (_session is null || !HasTerminalInputFocus())
+        bool nextVisible = _session is not null && HasTerminalInputFocus() &&
+            (!_terminalBuffer.CursorBlinkEnabled || !_cursorBlinkVisible);
+        if (_cursorBlinkVisible != nextVisible)
         {
-            nextVisible = false;
+            _cursorBlinkVisible = nextVisible;
+            UpdateOverlayState();
         }
-        else if (!_terminalBuffer.CursorBlinkEnabled)
-        {
-            nextVisible = true;
-        }
-        else
-        {
-            nextVisible = !_cursorBlinkVisible;
-        }
-
-        if (_cursorBlinkVisible == nextVisible)
-        {
-            return;
-        }
-
-        _cursorBlinkVisible = nextVisible;
-        UpdateOverlayState();
     }
 
     public bool SendTerminalInput(string text)
@@ -1156,25 +1091,7 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void QueueTerminalOutput(string text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        if (_outputBatch.Enqueue(text))
-        {
-            _ = Dispatcher.BeginInvoke(FlushPendingOutput, DispatcherPriority.Normal);
-        }
-    }
-
-    private void FlushPendingOutput()
-    {
-        FlushPendingOutput(forceEndTransientModes: false);
-    }
-
-    private void FlushPendingOutput(bool forceEndTransientModes)
+    private void FlushPendingOutput(bool forceEndTransientModes = false)
     {
         // Bound the parser/render work performed by one dispatcher callback. A command can emit
         // megabytes in a single pipe read; processing all of it here would starve keyboard and IME
@@ -1204,7 +1121,7 @@ public partial class TerminalTabView : UserControl
 
         if (_outputBatch.EnsureFlushScheduled())
         {
-            _ = Dispatcher.BeginInvoke(FlushPendingOutput, DispatcherPriority.Normal);
+            _ = Dispatcher.BeginInvoke(() => FlushPendingOutput(), DispatcherPriority.Normal);
         }
     }
 
@@ -1246,12 +1163,10 @@ public partial class TerminalTabView : UserControl
 
     private void ScheduleSynchronizedUpdateWatchdog()
     {
-        if (!_renderCoordinator.ArmWatchdog())
+        if (_renderCoordinator.ArmWatchdog())
         {
-            return;
+            _synchronizedUpdateWatchdogTimer.Start();
         }
-
-        _synchronizedUpdateWatchdogTimer.Start();
     }
 
     private void StopSynchronizedUpdateWatchdog()
@@ -1266,39 +1181,20 @@ public partial class TerminalTabView : UserControl
         if (_renderCoordinator.ConsumeWatchdogTick())
         {
             TerminalLatencyTrace.Write(this, "sync watchdog fired");
-            ForceEndSynchronizedUpdateAndRender();
+            if (_terminalBuffer.ForceEndSynchronizedUpdate())
+            {
+                RequestDocumentRender(immediate: true);
+            }
         }
-    }
-
-    private void ForceEndSynchronizedUpdateAndRender()
-    {
-        if (!_terminalBuffer.ForceEndSynchronizedUpdate())
-        {
-            StopSynchronizedUpdateWatchdog();
-            return;
-        }
-
-        StopSynchronizedUpdateWatchdog();
-        RequestDocumentRender(immediate: true);
     }
 
     private void ForceEndTransientModesAndRender()
     {
-        bool changed = _terminalBuffer.ForceEndSynchronizedUpdate();
-        changed |= _terminalBuffer.ForceExitAlternateScreen();
-        if (!changed)
-        {
-            StopSynchronizedUpdateWatchdog();
-            return;
-        }
-
         StopSynchronizedUpdateWatchdog();
-        RequestDocumentRender(immediate: true);
-    }
-
-    private void ClearPendingOutput()
-    {
-        _outputBatch.Clear();
+        if (_terminalBuffer.ForceEndSynchronizedUpdate() | _terminalBuffer.ForceExitAlternateScreen())
+        {
+            RequestDocumentRender(immediate: true);
+        }
     }
 
     private bool SendTerminalInput(byte[] bytes)
@@ -1651,22 +1547,7 @@ public partial class TerminalTabView : UserControl
         // Focus always ends up on the hidden input proxy, which no longer appears in the automation
         // tree; hand the focus report to the surface so screen readers still announce the terminal.
         TerminalOutput.SetDelegatedKeyboardFocus(focused);
-        if (_isRenderingTerminal)
-        {
-            return;
-        }
-
         UpdateOverlayState();
-    }
-
-    private void QueueTerminalInputFocus()
-    {
-        if (_session is null)
-        {
-            return;
-        }
-
-        FocusTerminalInput();
     }
 
     private void FocusTerminalInput()
@@ -1721,7 +1602,7 @@ public partial class TerminalTabView : UserControl
         bool cursorRowVisible = rowTop + charHeight > viewportBounds.Top && rowTop < viewportBounds.Bottom;
         TerminalCompositionFlow? flow = null;
         Rect? proxyCaretBounds = null;
-        if (ShouldUseProxyCaret() && charWidth > 0 && charHeight > 0)
+        if (_imeInput.ShouldUseProxyCaret && charWidth > 0 && charHeight > 0)
         {
             if (!cursorRowVisible)
             {
@@ -1870,17 +1751,7 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        Brush background = BlockCursorBrush;
-
-        switch (_terminalBuffer.CursorShape)
-        {
-            case TerminalCursorShape.Underline:
-                background = AccentCursorBrush;
-                break;
-            case TerminalCursorShape.Bar:
-                background = AccentCursorBrush;
-                break;
-        }
+        Brush background = _terminalBuffer.CursorShape == TerminalCursorShape.Block ? BlockCursorBrush : AccentCursorBrush;
 
         // Unfocused: an outlined cell, so a split or a background window shows where input would
         // go without looking like the pane that has the keyboard.
@@ -1972,102 +1843,21 @@ public partial class TerminalTabView : UserControl
 
         if (key == Key.ImeProcessed)
         {
-            key = ResolveImeProcessedSpecialKey();
+            key = ImeProcessedSpecialKeys.FirstOrDefault(Keyboard.IsKeyDown, Key.ImeProcessed);
         }
 
         return key == Key.Return ? Key.Enter : key;
     }
 
-    private static Key ResolveImeProcessedSpecialKey()
-    {
-        if (Keyboard.IsKeyDown(Key.Enter) || Keyboard.IsKeyDown(Key.Return))
-        {
-            return Key.Enter;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Back))
-        {
-            return Key.Back;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Tab))
-        {
-            return Key.Tab;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Escape))
-        {
-            return Key.Escape;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Up))
-        {
-            return Key.Up;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Down))
-        {
-            return Key.Down;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Left))
-        {
-            return Key.Left;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Right))
-        {
-            return Key.Right;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Home))
-        {
-            return Key.Home;
-        }
-
-        if (Keyboard.IsKeyDown(Key.End))
-        {
-            return Key.End;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Insert))
-        {
-            return Key.Insert;
-        }
-
-        if (Keyboard.IsKeyDown(Key.Delete))
-        {
-            return Key.Delete;
-        }
-
-        if (Keyboard.IsKeyDown(Key.PageUp))
-        {
-            return Key.PageUp;
-        }
-
-        if (Keyboard.IsKeyDown(Key.PageDown))
-        {
-            return Key.PageDown;
-        }
-
-        return Key.ImeProcessed;
-    }
+    private static readonly Key[] ImeProcessedSpecialKeys =
+    [
+        Key.Enter, Key.Back, Key.Tab, Key.Escape, Key.Up, Key.Down, Key.Left, Key.Right,
+        Key.Home, Key.End, Key.Insert, Key.Delete, Key.PageUp, Key.PageDown
+    ];
 
     private bool HasPendingProxyText()
     {
         return !string.IsNullOrEmpty(TerminalInputProxy.Text);
-    }
-
-    internal static bool ShouldUseProxyCaret(bool hasPendingProxyText, bool imeCompositionActive)
-    {
-        return TerminalImeInputCoordinator.ShouldUseProxyCaretForState(
-            hasPendingProxyText,
-            imeCompositionActive);
-    }
-
-    private bool ShouldUseProxyCaret()
-    {
-        return _imeInput.ShouldUseProxyCaret;
     }
 
     private void QueueOverlayStateUpdate()
@@ -2087,12 +1877,10 @@ public partial class TerminalTabView : UserControl
 
     private void UpdateOverlayState()
     {
-        if (_isRenderingTerminal)
+        if (!_isRenderingTerminal)
         {
-            return;
+            UpdateInputProxyPosition();
         }
-
-        UpdateInputProxyPosition();
     }
 
     private bool SendTerminalText(string text, bool prefixAltIfNeeded)
@@ -2134,24 +1922,17 @@ public partial class TerminalTabView : UserControl
 
     private void QueuePendingProxyTextFlushAfterImeConfirm()
     {
-        if (!_imeInput.TryQueueDeferredFlush())
+        if (_imeInput.TryQueueDeferredFlush())
         {
-            return;
+            _ = Dispatcher.BeginInvoke(FlushPendingProxyTextAfterImeConfirm, DispatcherPriority.Input);
         }
-
-        _ = Dispatcher.BeginInvoke(FlushPendingProxyTextAfterImeConfirm, DispatcherPriority.Input);
     }
 
     private void FlushPendingProxyTextAfterImeConfirm()
     {
-        if (!_imeInput.TryConsumeDeferredFlush())
+        if (_imeInput.TryConsumeDeferredFlush())
         {
-            return;
-        }
-
-        if (!FlushInputProxyText())
-        {
-            QueueOverlayStateUpdate();
+            FlushCommittedProxyText();
         }
     }
 
@@ -2297,35 +2078,8 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void ReplaceTerminalBuffer(AnsiTerminalBuffer nextBuffer)
+    private void WireTerminalBuffer()
     {
-        ExitCopyMode();
-        nextBuffer.PixelMetricsProvider = MeasurePixelMetrics;
-        nextBuffer.ApplyColorTheme(_colorTheme);
-        _terminalBuffer.InputSequenceGenerated -= TerminalBuffer_InputSequenceGenerated;
-        _terminalBuffer.ClipboardSetRequested -= TerminalBuffer_ClipboardSetRequested;
-        _terminalBuffer.ClipboardQueryRequested -= TerminalBuffer_ClipboardQueryRequested;
-        _terminalBuffer.CurrentDirectoryChanged -= TerminalBuffer_CurrentDirectoryChanged;
-        _terminalBuffer.DesktopNotificationRequested -= TerminalBuffer_DesktopNotificationRequested;
-        _terminalBuffer.ImageReceived -= TerminalBuffer_ImageReceived;
-        _terminalBuffer.TaskbarProgressChanged -= TerminalBuffer_TaskbarProgressChanged;
-        _terminalBuffer.ProgramStatusChanged -= TerminalBuffer_ProgramStatusChanged;
-        _terminalBuffer.BellReceived -= TerminalBuffer_BellReceived;
-        _terminalBuffer.ShellCommandZoneReceived -= TerminalBuffer_ShellCommandZoneReceived;
-        _terminalBuffer.ShellCommandLineReceived -= TerminalBuffer_ShellCommandLineReceived;
-        _terminalBuffer.ShellHistoryPathReceived -= TerminalBuffer_ShellHistoryPathReceived;
-        _commandNavigation.ResetSession();
-        _commandMarksRemovedHead = nextBuffer.RemovedHeadLineCount;
-        ResetFolds();
-        UpdateScrollMarkers();
-        _agentCommands.ResetSession();
-        _commandOutput.Reset();
-        _capturedOutputs.Clear();
-        _commandOutputSettleTimer.Stop();
-        _lastReportedCommandLine = null;
-        ResetStickyCommand();
-        // Command history intentionally survives a restart so the user keeps their history.
-        _terminalBuffer = nextBuffer;
         _terminalBuffer.InputSequenceGenerated += TerminalBuffer_InputSequenceGenerated;
         _terminalBuffer.ClipboardSetRequested += TerminalBuffer_ClipboardSetRequested;
         _terminalBuffer.ClipboardQueryRequested += TerminalBuffer_ClipboardQueryRequested;
@@ -2338,6 +2092,43 @@ public partial class TerminalTabView : UserControl
         _terminalBuffer.ShellCommandZoneReceived += TerminalBuffer_ShellCommandZoneReceived;
         _terminalBuffer.ShellCommandLineReceived += TerminalBuffer_ShellCommandLineReceived;
         _terminalBuffer.ShellHistoryPathReceived += TerminalBuffer_ShellHistoryPathReceived;
+    }
+
+    private void UnwireTerminalBuffer()
+    {
+        _terminalBuffer.InputSequenceGenerated -= TerminalBuffer_InputSequenceGenerated;
+        _terminalBuffer.ClipboardSetRequested -= TerminalBuffer_ClipboardSetRequested;
+        _terminalBuffer.ClipboardQueryRequested -= TerminalBuffer_ClipboardQueryRequested;
+        _terminalBuffer.CurrentDirectoryChanged -= TerminalBuffer_CurrentDirectoryChanged;
+        _terminalBuffer.DesktopNotificationRequested -= TerminalBuffer_DesktopNotificationRequested;
+        _terminalBuffer.ImageReceived -= TerminalBuffer_ImageReceived;
+        _terminalBuffer.TaskbarProgressChanged -= TerminalBuffer_TaskbarProgressChanged;
+        _terminalBuffer.ProgramStatusChanged -= TerminalBuffer_ProgramStatusChanged;
+        _terminalBuffer.BellReceived -= TerminalBuffer_BellReceived;
+        _terminalBuffer.ShellCommandZoneReceived -= TerminalBuffer_ShellCommandZoneReceived;
+        _terminalBuffer.ShellCommandLineReceived -= TerminalBuffer_ShellCommandLineReceived;
+        _terminalBuffer.ShellHistoryPathReceived -= TerminalBuffer_ShellHistoryPathReceived;
+    }
+
+    private void ReplaceTerminalBuffer(AnsiTerminalBuffer nextBuffer)
+    {
+        ExitCopyMode();
+        nextBuffer.PixelMetricsProvider = MeasurePixelMetrics;
+        nextBuffer.ApplyColorTheme(ColorTheme);
+        UnwireTerminalBuffer();
+        _commandNavigation.ResetSession();
+        _commandMarksRemovedHead = nextBuffer.RemovedHeadLineCount;
+        ResetFolds();
+        UpdateScrollMarkers();
+        _agentCommands.ResetSession();
+        _commandOutput.Reset();
+        _capturedOutputs.Clear();
+        _commandOutputSettleTimer.Stop();
+        _lastReportedCommandLine = null;
+        ResetStickyCommand();
+        // Command history intentionally survives a restart so the user keeps their history.
+        _terminalBuffer = nextBuffer;
+        WireTerminalBuffer();
 
         // 新しいセッションはタスクバー進捗をクリアした状態から始める。
         RaiseTaskbarProgress(TaskbarProgressState.None, 0);
@@ -2355,14 +2146,9 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalBuffer_InputSequenceGenerated(object? sender, string text)
     {
-        if (_session is null || string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
         try
         {
-            _session.Write(text);
+            _session?.Write(text);
         }
         catch (Exception)
         {
@@ -2472,12 +2258,6 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalBuffer_ShellCommandZoneReceived(object? sender, ShellCommandZoneEventArgs e)
     {
-        if (_terminalBuffer.IsReplaying)
-        {
-            OnReplayedShellCommandZone(e);
-            return;
-        }
-
         SyncCommandMarks();
         _isShellCommandExecuting = e.ZoneType switch
         {
@@ -2485,6 +2265,12 @@ public partial class TerminalTabView : UserControl
             ShellCommandZoneType.CommandDone or ShellCommandZoneType.PromptStart => false,
             _ => _isShellCommandExecuting
         };
+        if (_terminalBuffer.IsReplaying)
+        {
+            OnReplayedShellCommandZone(e);
+            return;
+        }
+
         // Record first so the activity event and the status line can report the duration.
         _commandNavigation.Observe(e.ZoneType, e.AbsoluteLine, e.ExitCode, DateTime.UtcNow);
         UpdateScrollMarkers();
@@ -2518,7 +2304,7 @@ public partial class TerminalTabView : UserControl
 
         if (duration.TotalMinutes < 1)
         {
-            return $"{duration.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s";
+            return $"{duration.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s";
         }
 
         if (duration.TotalHours < 1)
@@ -2553,13 +2339,6 @@ public partial class TerminalTabView : UserControl
     /// </summary>
     private void OnReplayedShellCommandZone(ShellCommandZoneEventArgs e)
     {
-        SyncCommandMarks();
-        _isShellCommandExecuting = e.ZoneType switch
-        {
-            ShellCommandZoneType.CommandExecuted => true,
-            ShellCommandZoneType.CommandDone or ShellCommandZoneType.PromptStart => false,
-            _ => _isShellCommandExecuting
-        };
         // When a redrawn command ran is not known here: no start time, so no made-up durations.
         _commandNavigation.Observe(e.ZoneType, e.AbsoluteLine, e.ExitCode, nowUtc: null);
         _agentCommands.OnShellZone(e, static (_, _) => string.Empty);
@@ -2759,20 +2538,20 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private static System.Windows.UIElement CreateToastBanner(string message)
+    private static UIElement CreateToastBanner(string message)
     {
-        var border = new System.Windows.Controls.Border
+        var border = new Border
         {
-            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0xE8, 0x1E, 0x1E, 0x1E)),
+            Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x1E, 0x1E, 0x1E)),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(14, 10, 14, 10),
             MinWidth = 240,
             MaxWidth = 320,
-            Child = new System.Windows.Controls.TextBlock
+            Child = new TextBlock
             {
                 Text = message,
-                Foreground = System.Windows.Media.Brushes.White,
-                TextWrapping = System.Windows.TextWrapping.Wrap,
+                Foreground = Brushes.White,
+                TextWrapping = TextWrapping.Wrap,
                 FontSize = 13
             }
         };
@@ -2799,68 +2578,20 @@ public partial class TerminalTabView : UserControl
 
     private bool TrySendMouseButtonEvent(MouseButtonEventArgs e, bool pressed)
     {
-        TerminalMouseButton button = MapMouseButton(e.ChangedButton);
-        if (pressed && button == TerminalMouseButton.Unsupported)
-        {
-            return false;
-        }
-
-        Point position = e.GetPosition(TerminalScrollHost);
-        if (_terminalBuffer.MousePixelMode)
-        {
-            GetMousePixel(position, out int px, out int py);
-            return ExecuteMouseAction(_mouseState.ResolveButton(BuildMouseState(), button, pressed, px, py));
-        }
-
-        if (!TryGetMouseCell(position, out int column, out int row))
-        {
-            return false;
-        }
-
-        return ExecuteMouseAction(_mouseState.ResolveButton(BuildMouseState(), button, pressed, column, row));
+        var (x, y) = GetReportedMousePosition(e.GetPosition(TerminalScrollHost));
+        return ExecuteMouseAction(_mouseState.ResolveButton(BuildMouseState(), MapMouseButton(e.ChangedButton), pressed, x, y));
     }
 
     private bool TrySendMouseMoveEvent(MouseEventArgs e)
     {
-        Point position = e.GetPosition(TerminalScrollHost);
-        TerminalMouseButton button = ResolveCurrentMouseButton(e);
-        if (_terminalBuffer.MousePixelMode)
-        {
-            GetMousePixel(position, out int px, out int py);
-            return ExecuteMouseAction(_mouseState.ResolveMove(BuildMouseState(), button, px, py));
-        }
-
-        if (!TryGetMouseCell(position, out int column, out int row))
-        {
-            return false;
-        }
-
-        return ExecuteMouseAction(_mouseState.ResolveMove(BuildMouseState(), button, column, row));
+        var (x, y) = GetReportedMousePosition(e.GetPosition(TerminalScrollHost));
+        return ExecuteMouseAction(_mouseState.ResolveMove(BuildMouseState(), ResolveCurrentMouseButton(e), x, y));
     }
 
     private bool TrySendMouseWheelEvent(MouseWheelEventArgs e)
     {
-        if (_terminalBuffer.MouseTrackingMode == TerminalMouseTrackingMode.Off)
-        {
-            return ExecuteMouseAction(_mouseState.ResolveWheel(
-                BuildMouseState(), e.Delta, 1, 1));
-        }
-
-        Point position = e.GetPosition(TerminalScrollHost);
-        if (_terminalBuffer.MousePixelMode)
-        {
-            GetMousePixel(position, out int px, out int py);
-            return ExecuteMouseAction(_mouseState.ResolveWheel(
-                BuildMouseState(), e.Delta, px, py));
-        }
-
-        if (!TryGetMouseCell(position, out int column, out int row))
-        {
-            return false;
-        }
-
-        return ExecuteMouseAction(_mouseState.ResolveWheel(
-            BuildMouseState(), e.Delta, column, row));
+        var (x, y) = GetReportedMousePosition(e.GetPosition(TerminalScrollHost));
+        return ExecuteMouseAction(_mouseState.ResolveWheel(BuildMouseState(), e.Delta, x, y));
     }
 
     private bool ExecuteMouseAction(TerminalMouseAction action)
@@ -2890,25 +2621,11 @@ public partial class TerminalTabView : UserControl
         };
     }
 
-    private static TerminalMouseButton ResolveCurrentMouseButton(MouseEventArgs e)
-    {
-        if (e.LeftButton == MouseButtonState.Pressed)
-        {
-            return TerminalMouseButton.Left;
-        }
-
-        if (e.MiddleButton == MouseButtonState.Pressed)
-        {
-            return TerminalMouseButton.Middle;
-        }
-
-        if (e.RightButton == MouseButtonState.Pressed)
-        {
-            return TerminalMouseButton.Right;
-        }
-
-        return TerminalMouseButton.None;
-    }
+    private static TerminalMouseButton ResolveCurrentMouseButton(MouseEventArgs e) =>
+        e.LeftButton == MouseButtonState.Pressed ? TerminalMouseButton.Left
+        : e.MiddleButton == MouseButtonState.Pressed ? TerminalMouseButton.Middle
+        : e.RightButton == MouseButtonState.Pressed ? TerminalMouseButton.Right
+        : TerminalMouseButton.None;
 
     private void TryCaptureTerminalMouse()
     {
@@ -2921,11 +2638,6 @@ public partial class TerminalTabView : UserControl
         {
             _mouseState.CaptureSucceeded();
         }
-    }
-
-    private void ReleaseTerminalMouseCaptureIfIdle()
-    {
-        ReleaseTerminalMouseCapture(force: false);
     }
 
     private void ReleaseTerminalMouseCapture(bool force)
@@ -2970,7 +2682,7 @@ public partial class TerminalTabView : UserControl
         _terminalBuffer.IsAlternateScreenActive,
         EncodePlainKey(Key.Up),
         EncodePlainKey(Key.Down),
-        GetTerminalMouseModifiers());
+        GetTerminalModifiers());
 
     private string? EncodePlainKey(Key key) =>
         TerminalKeyChordTranslator.TranslateSpecialKey(
@@ -2980,37 +2692,25 @@ public partial class TerminalTabView : UserControl
             _terminalBuffer.ModifyOtherKeysLevel,
             _terminalBuffer.KittyKeyboardFlags);
 
-    private static TerminalMouseModifiers GetTerminalMouseModifiers()
-    {
-        ModifierKeys modifiers = GetTerminalModifiers();
-        TerminalMouseModifiers result = TerminalMouseModifiers.None;
-        if (modifiers.HasFlag(ModifierKeys.Shift)) result |= TerminalMouseModifiers.Shift;
-        if (modifiers.HasFlag(ModifierKeys.Control)) result |= TerminalMouseModifiers.Control;
-        if (modifiers.HasFlag(ModifierKeys.Alt)) result |= TerminalMouseModifiers.Alt;
-        return result;
-    }
-
     private bool SupportsTerminalInput()
     {
         return _session?.Capabilities.SupportsTerminalInput ?? false;
     }
 
-    private bool TryGetMouseCell(Point position, out int column, out int row)
+    /// <summary>Where the pointer is, in the unit the application asked to be told in: cells, or pixels (mode 1016). 1-based.</summary>
+    private (int X, int Y) GetReportedMousePosition(Point position)
     {
-        var (charWidth, charHeight) = MeasureCharacterCell();
         double x = Math.Max(0, position.X - TerminalOutput.Padding.Left);
         double y = Math.Max(0, position.Y - TerminalOutput.Padding.Top);
-        column = Math.Clamp((int)(x / charWidth) + 1, 1, _viewportState.Columns);
-        row = Math.Clamp((int)(y / charHeight) + 1, 1, _viewportState.Rows);
-        return true;
-    }
+        if (_terminalBuffer.MousePixelMode)
+        {
+            return ((int)Math.Round(x) + 1, (int)Math.Round(y) + 1);
+        }
 
-    private void GetMousePixel(Point position, out int px, out int py)
-    {
-        double x = Math.Max(0, position.X - TerminalOutput.Padding.Left);
-        double y = Math.Max(0, position.Y - TerminalOutput.Padding.Top);
-        px = Math.Max(1, (int)Math.Round(x) + 1);
-        py = Math.Max(1, (int)Math.Round(y) + 1);
+        var (charWidth, charHeight) = MeasureCharacterCell();
+        return (
+            Math.Clamp((int)(x / charWidth) + 1, 1, _viewportState.Columns),
+            Math.Clamp((int)(y / charHeight) + 1, 1, _viewportState.Rows));
     }
 
     /// <summary>The surface's geometry in device pixels, for XTWINOPS; null before it is on screen.</summary>

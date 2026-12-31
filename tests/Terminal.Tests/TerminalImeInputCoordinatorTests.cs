@@ -77,13 +77,13 @@ public sealed class TerminalImeInputCoordinatorTests
         coordinator.BeginReset();
 
         Assert.False(coordinator.OnProxyTextChanged(hasPendingText: false));
-        Assert.False(coordinator.ShouldProcessSelectionChange());
+        Assert.True(coordinator.IsResettingProxyText);
         Assert.Equal(ImeCommitAction.None, coordinator.Commit(hasPendingText: false));
         Assert.False(coordinator.ImeCompositionActive);
         Assert.False(coordinator.DeferredFlushQueued);
         Assert.False(coordinator.CanFlushProxyText());
 
         coordinator.EndReset();
-        Assert.True(coordinator.ShouldProcessSelectionChange());
+        Assert.False(coordinator.IsResettingProxyText);
     }
 }

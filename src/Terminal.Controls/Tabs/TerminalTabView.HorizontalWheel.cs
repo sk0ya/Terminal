@@ -57,17 +57,8 @@ public partial class TerminalTabView
         }
 
         int delta = unchecked((short)((long)wParam >> 16));
-        int column, row;
-        if (_terminalBuffer.MousePixelMode)
-        {
-            GetMousePixel(position, out column, out row);
-        }
-        else if (!TryGetMouseCell(position, out column, out row))
-        {
-            return IntPtr.Zero;
-        }
-
-        if (ExecuteMouseAction(_mouseState.ResolveHorizontalWheel(BuildMouseState(), delta, column, row)))
+        var (x, y) = GetReportedMousePosition(position);
+        if (ExecuteMouseAction(_mouseState.ResolveHorizontalWheel(BuildMouseState(), delta, x, y)))
         {
             handled = true;
         }

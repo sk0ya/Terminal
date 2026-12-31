@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 using Terminal.Buffer;
 using Terminal.Input;
 using Terminal.Rendering;
@@ -5,8 +7,6 @@ using Terminal.Rendering;
 namespace Terminal.Tabs;
 
 internal enum TerminalMouseButton { None = 3, Left = 0, Middle = 1, Right = 2, Unsupported = -1 }
-[Flags]
-internal enum TerminalMouseModifiers { None = 0, Shift = 1, Control = 2, Alt = 4 }
 
 internal sealed record TerminalMouseState(
     bool SupportsInput,
@@ -16,7 +16,7 @@ internal sealed record TerminalMouseState(
     bool IsAlternateScreenActive,
     string? AlternateScrollUpSequence,
     string? AlternateScrollDownSequence,
-    TerminalMouseModifiers Modifiers);
+    ModifierKeys Modifiers);
 
 internal sealed record TerminalMouseAction(bool Handled, byte[]? BytePayload = null, string? TextPayload = null);
 
@@ -152,12 +152,12 @@ internal sealed class TerminalMouseCoordinator
         return new(true, TerminalInputEncoder.EncodeMouseSequence(state.Encoding, code, column, row, sgrRelease));
     }
 
-    private static int GetModifierBits(TerminalMouseModifiers modifiers)
+    private static int GetModifierBits(ModifierKeys modifiers)
     {
         int bits = 0;
-        if (modifiers.HasFlag(TerminalMouseModifiers.Shift)) bits |= 4;
-        if (modifiers.HasFlag(TerminalMouseModifiers.Alt)) bits |= 8;
-        if (modifiers.HasFlag(TerminalMouseModifiers.Control)) bits |= 16;
+        if (modifiers.HasFlag(ModifierKeys.Shift)) bits |= 4;
+        if (modifiers.HasFlag(ModifierKeys.Alt)) bits |= 8;
+        if (modifiers.HasFlag(ModifierKeys.Control)) bits |= 16;
         return bits;
     }
 

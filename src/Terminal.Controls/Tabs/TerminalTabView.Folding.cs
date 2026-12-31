@@ -149,12 +149,12 @@ public partial class TerminalTabView
             return snapshot;
         }
 
-        Color foreground = _colorTheme.Foreground;
-        Color dim = Color.FromArgb(0xFF, (byte)((foreground.R + _colorTheme.Background.R) / 2),
-            (byte)((foreground.G + _colorTheme.Background.G) / 2), (byte)((foreground.B + _colorTheme.Background.B) / 2));
+        Color foreground = ColorTheme.Foreground;
+        Color dim = Color.FromArgb(0xFF, (byte)((foreground.R + ColorTheme.Background.R) / 2),
+            (byte)((foreground.G + ColorTheme.Background.G) / 2), (byte)((foreground.B + ColorTheme.Background.B) / 2));
         return snapshot with
         {
-            Lines = _foldMap.Apply(snapshot.Lines, fold => CreateFoldSummaryLine(fold, dim, _colorTheme.Background))
+            Lines = _foldMap.Apply(snapshot.Lines, fold => CreateFoldSummaryLine(fold, dim, ColorTheme.Background))
         };
     }
 
@@ -306,7 +306,7 @@ public partial class TerminalTabView
             FoldCommandOutputAt(line);
         }
 
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
     }
 
     private void UnfoldMenuItem_Click(object sender, RoutedEventArgs e)
@@ -316,13 +316,13 @@ public partial class TerminalTabView
             UnfoldAtBufferLine(fold.Start);
         }
 
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
     }
 
     private void UnfoldAllMenuItem_Click(object sender, RoutedEventArgs e)
     {
         UnfoldAll();
-        QueueTerminalInputFocus();
+        FocusTerminalInput();
     }
 
     /// <summary>The current display/buffer mapping; test seam.</summary>

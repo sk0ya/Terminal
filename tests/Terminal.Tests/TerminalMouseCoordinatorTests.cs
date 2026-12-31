@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 using System.Text;
 using Terminal.Buffer;
 using Terminal.Tabs;
@@ -20,7 +22,7 @@ public sealed class TerminalMouseCoordinatorTests
     [Fact]
     public void ButtonReportsPreserveButtonModifierAndReleaseCodes()
     {
-        TerminalMouseState state = State(encoding: TerminalMouseEncoding.Sgr, modifiers: TerminalMouseModifiers.Shift | TerminalMouseModifiers.Control);
+        TerminalMouseState state = State(encoding: TerminalMouseEncoding.Sgr, modifiers: ModifierKeys.Shift | ModifierKeys.Control);
 
         Assert.Equal("\u001b[<20;4;5M", Text(_coordinator.ResolveButton(state, TerminalMouseButton.Left, true, 4, 5)));
         Assert.Equal("\u001b[<22;4;5m", Text(_coordinator.ResolveButton(state, TerminalMouseButton.Right, false, 4, 5)));
@@ -46,7 +48,7 @@ public sealed class TerminalMouseCoordinatorTests
     [Fact]
     public void X10TrackingLeavesModifiersOutOfThePress()
     {
-        TerminalMouseState x10 = State(tracking: TerminalMouseTrackingMode.X10, modifiers: TerminalMouseModifiers.Shift | TerminalMouseModifiers.Control);
+        TerminalMouseState x10 = State(tracking: TerminalMouseTrackingMode.X10, modifiers: ModifierKeys.Shift | ModifierKeys.Control);
 
         Assert.Equal("\u001b[<0;4;5M", Text(_coordinator.ResolveButton(x10, TerminalMouseButton.Left, true, 4, 5)));
     }
@@ -74,7 +76,7 @@ public sealed class TerminalMouseCoordinatorTests
     {
         Assert.Equal($"\u001b[<{code};8;9M", Text(_coordinator.ResolveHorizontalWheel(State(encoding: TerminalMouseEncoding.Sgr), delta, 8, 9)));
         Assert.Equal($"\u001b[<{code + 4};8;9M", Text(_coordinator.ResolveHorizontalWheel(
-            State(encoding: TerminalMouseEncoding.Sgr, modifiers: TerminalMouseModifiers.Shift), delta, 8, 9)));
+            State(encoding: TerminalMouseEncoding.Sgr, modifiers: ModifierKeys.Shift), delta, 8, 9)));
     }
 
     [Fact]
@@ -202,6 +204,6 @@ public sealed class TerminalMouseCoordinatorTests
         bool supportsInput = true,
         TerminalMouseTrackingMode tracking = TerminalMouseTrackingMode.AnyEvent,
         TerminalMouseEncoding encoding = TerminalMouseEncoding.Sgr,
-        TerminalMouseModifiers modifiers = TerminalMouseModifiers.None) =>
+        ModifierKeys modifiers = ModifierKeys.None) =>
         new(supportsInput, tracking, encoding, false, false, null, null, modifiers);
 }

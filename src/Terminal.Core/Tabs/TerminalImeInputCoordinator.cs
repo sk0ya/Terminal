@@ -15,7 +15,7 @@ internal sealed class TerminalImeInputCoordinator
     public bool DeferredFlushQueued { get; private set; }
 
     public bool ShouldUseProxyCaret =>
-        ShouldUseProxyCaretForState(HasPendingProxyText, ImeCompositionActive);
+        HasPendingProxyText && ImeCompositionActive;
 
     public void BeginOrUpdateComposition()
     {
@@ -27,8 +27,6 @@ internal sealed class TerminalImeInputCoordinator
         HasPendingProxyText = hasPendingText;
         return !IsResettingProxyText;
     }
-
-    public bool ShouldProcessSelectionChange() => !IsResettingProxyText;
 
     public ImeCommitAction Commit(bool hasPendingText)
     {
@@ -81,7 +79,4 @@ internal sealed class TerminalImeInputCoordinator
     {
         IsResettingProxyText = false;
     }
-
-    public static bool ShouldUseProxyCaretForState(bool hasPendingProxyText, bool imeCompositionActive) =>
-        hasPendingProxyText && imeCompositionActive;
 }
