@@ -53,7 +53,7 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
     public void InvalidateDrawables()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        DisposableResourceOwner.DisposeAllBestEffort(DetachDrawables(_cache.Values));
+        DisposeDrawables(_cache.Values);
     }
 
     public int SetSnapshot(AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines)
@@ -61,7 +61,6 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(lines);
 
-        bool reuse = _cache.Count > 0;
         int maxCellLength = 0;
         foreach (ref readonly AnsiTerminalBuffer.TerminalRenderLineSnapshot line in lines.AsSpan())
         {
@@ -69,12 +68,6 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         }
 
         _snapshot = lines;
-
-        if (!reuse)
-        {
-            ClearEntries();
-            return maxCellLength;
-        }
 
         _evictionScratch.Clear();
         int firstCached = int.MaxValue;
@@ -109,7 +102,15 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
             }
         }
 
-        EvictMarkedEntries();
+        var evicted = new List<Entry>(_evictionScratch.Count);
+        foreach (int index in _evictionScratch)
+        {
+            _cache.Remove(index, out Entry? entry);
+            evicted.Add(entry!);
+        }
+
+        _evictionScratch.Clear();
+        DisposeDrawables(evicted);
     }
 
     /// <summary>
@@ -128,12 +129,9 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
             return;
         }
 
-        List<TDrawable> drawables = DetachDrawables(_cache.Values);
-        _cache.Clear();
-        _evictionScratch.Clear();
         _snapshot = [];
         _disposed = true;
-        DisposableResourceOwner.DisposeAllBestEffort(drawables);
+        ClearEntries();
     }
 
     private Entry GetEntry(int index)
@@ -202,52 +200,32 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
             }
         }
 
-        List<TDrawable> evicted = DetachDrawables(_movedScratch.Values.SelectMany(static entries => entries));
+        List<Entry> gone = [.. _movedScratch.Values.SelectMany(static entries => entries)];
         _movedScratch.Clear();
-        DisposableResourceOwner.DisposeAllBestEffort(evicted);
-    }
-
-    private void EvictMarkedEntries()
-    {
-        var evicted = new List<TDrawable>();
-        foreach (int index in _evictionScratch)
-        {
-            if (_cache.Remove(index, out Entry? entry))
-            {
-                TDrawable? drawable = entry.Drawable;
-                entry.Drawable = null;
-                if (drawable is not null)
-                {
-                    evicted.Add(drawable);
-                }
-            }
-        }
-
-        _evictionScratch.Clear();
-        DisposableResourceOwner.DisposeAllBestEffort(evicted);
+        DisposeDrawables(gone);
     }
 
     private void ClearEntries()
     {
-        List<TDrawable> drawables = DetachDrawables(_cache.Values);
+        Entry[] entries = [.. _cache.Values];
         _cache.Clear();
         _evictionScratch.Clear();
-        DisposableResourceOwner.DisposeAllBestEffort(drawables);
+        DisposeDrawables(entries);
     }
 
-    private static List<TDrawable> DetachDrawables(IEnumerable<Entry> entries)
+    // Detached first: a drawable whose disposal throws must not be disposed again later.
+    private static void DisposeDrawables(IEnumerable<Entry> entries)
     {
         var drawables = new List<TDrawable>();
         foreach (Entry entry in entries)
         {
-            TDrawable? drawable = entry.Drawable;
-            entry.Drawable = null;
-            if (drawable is not null)
+            if (entry.Drawable is { } drawable)
             {
+                entry.Drawable = null;
                 drawables.Add(drawable);
             }
         }
 
-        return drawables;
+        DisposableResourceOwner.DisposeAllBestEffort(drawables);
     }
 }

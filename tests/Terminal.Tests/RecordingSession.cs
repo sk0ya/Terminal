@@ -13,12 +13,12 @@ internal static class RecordingSessionHost
         var orchestrator = (TerminalSessionOrchestrator)typeof(TerminalTabView)
             .GetField("_sessionOrchestrator", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(view)!;
-        Task<TerminalSessionStartResult> start = orchestrator.StartAsync(
+        Task<bool> start = orchestrator.StartAsync(
             () => Task.FromResult(session),
             _ => { },
             _ => { },
             () => { });
-        Assert.True(start.GetAwaiter().GetResult().Started);
+        Assert.True(start.GetAwaiter().GetResult());
     }
 
     internal sealed class RecordingSession : ITerminalSession

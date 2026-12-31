@@ -250,17 +250,4 @@ public sealed class ConPtySession : ITerminalSession
     }
 
     private static void ClosePseudoConsoleHandle(IntPtr hPC) => ConPtyNative.Close(hPC);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Coord
-    {
-        public short X;
-        public short Y;
-
-        public Coord(short x, short y)
-        {
-            X = x;
-            Y = y;
-        }
-    }
 }

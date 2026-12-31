@@ -90,15 +90,12 @@ internal sealed class TerminalFindCoordinator
         CurrentIndex = -1;
     }
 
-    public bool UpdateCriteria(string query, bool caseSensitive) =>
-        UpdateCriteria(query, caseSensitive, useRegex: false);
-
     /// <summary>
     /// Takes the panel's query and options. Returns true when there is something to search for; an
     /// empty query or (with <paramref name="useRegex"/>) a pattern that does not compile clears the
     /// matches and returns false.
     /// </summary>
-    public bool UpdateCriteria(string query, bool caseSensitive, bool useRegex)
+    public bool UpdateCriteria(string query, bool caseSensitive, bool useRegex = false)
     {
         Query = query ?? string.Empty;
         Comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
@@ -130,7 +127,7 @@ internal sealed class TerminalFindCoordinator
         }
 
         CurrentIndex = reseek
-            ? TerminalFindNavigator.SeedIndex(Matches, AnchorLine, AnchorColumn, forward: true)
+            ? TerminalFindNavigator.SeedIndex(Matches, AnchorLine, AnchorColumn)
             : Math.Clamp(CurrentIndex, 0, Matches.Count - 1);
     }
 

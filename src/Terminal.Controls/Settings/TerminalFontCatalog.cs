@@ -71,57 +71,24 @@ public static class TerminalFontCatalog
 
     internal static string NormalizeFontFamilyName(string? fontFamilyName, IReadOnlyList<string> availableFontFamilies)
     {
-        if (!string.IsNullOrWhiteSpace(fontFamilyName))
-        {
-            string requested = fontFamilyName.Trim();
-            foreach (string available in availableFontFamilies)
-            {
-                if (string.Equals(available, requested, StringComparison.OrdinalIgnoreCase))
-                {
-                    return available;
-                }
-            }
-        }
-
-        return availableFontFamilies.Count > 0
-            ? availableFontFamilies[0]
-            : DefaultFontFamilyName;
+        string? requested = fontFamilyName?.Trim();
+        return availableFontFamilies.FirstOrDefault(name => string.Equals(name, requested, StringComparison.OrdinalIgnoreCase))
+            ?? availableFontFamilies.FirstOrDefault()
+            ?? DefaultFontFamilyName;
     }
 
     internal static IReadOnlyList<string> BuildAvailableFontFamilyNames(IEnumerable<string> installedFontFamilyNames)
     {
-        var installedByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string fontFamilyName in installedFontFamilyNames)
-        {
-            if (string.IsNullOrWhiteSpace(fontFamilyName))
-            {
-                continue;
-            }
-
-            string trimmed = fontFamilyName.Trim();
-            installedByName.TryAdd(trimmed, trimmed);
-        }
-
-        var available = new List<string>();
-        foreach (string preferred in PreferredFontFamilyNames)
-        {
-            if (installedByName.Remove(preferred, out string? actual))
-            {
-                available.Add(actual);
-            }
-        }
-
-        foreach (string installed in installedByName.Values
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
-        {
-            available.Add(installed);
-        }
-
-        if (available.Count == 0)
-        {
-            available.Add(DefaultFontFamilyName);
-        }
-
-        return available;
+        StringComparer ignoreCase = StringComparer.OrdinalIgnoreCase;
+        List<string> installed = [.. installedFontFamilyNames
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim())
+            .Distinct(ignoreCase)];
+        List<string> preferred = [.. PreferredFontFamilyNames
+            .Select(name => installed.Find(actual => ignoreCase.Equals(actual, name)))
+            .OfType<string>()];
+        return installed.Count == 0
+            ? [DefaultFontFamilyName]
+            : [.. preferred, .. installed.Except(preferred).OrderBy(name => name, ignoreCase)];
     }
 }

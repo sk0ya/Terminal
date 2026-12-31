@@ -113,24 +113,9 @@ internal sealed class TerminalCommandOutputCoordinator
     /// next one, so the row is found by its text rather than taken from C.</summary>
     private static int? FindEchoRow(AnsiTerminalBuffer buffer, int promptLine, int commandLineRow, string? commandLine)
     {
-        if (LastLine(commandLine) is not { } tail)
-        {
-            return null;
-        }
-
-        string[] rows = buffer.GetPlainTextForAbsoluteLineRange(promptLine, commandLineRow + 1)
-            .Split(Environment.NewLine);
-        string joined = string.Empty;
-        for (int index = 0; index < rows.Length; index++)
-        {
-            joined += rows[index];
-            if (ContainsEcho(joined, tail, blankBefore: false))
-            {
-                return promptLine + index;
-            }
-        }
-
-        return null;
+        List<string> rows = [.. buffer.GetPlainTextForAbsoluteLineRange(promptLine, commandLineRow + 1).Split(Environment.NewLine)];
+        int count = EchoRows(rows, 0, rows.Count, commandLine, fromTail: false, limit: int.MaxValue);
+        return count == 0 ? null : promptLine + count - 1;
     }
 
     /// <summary>Output has gone quiet after D, so the cursor sits on the new prompt's last line: the
@@ -223,7 +208,7 @@ internal sealed class TerminalCommandOutputCoordinator
         {
             first = SkipBlankHead(lines, first, last);
             // The repaint sits at the prompt's column with nothing before it.
-            int rows = EchoRowsAtHead(lines, first, last, commandLine, blankBefore: pass > 0);
+            int rows = EchoRows(lines, first, last, commandLine, fromTail: false, blankBefore: pass > 0);
             if (rows == 0)
             {
                 break;
@@ -235,7 +220,7 @@ internal sealed class TerminalCommandOutputCoordinator
         for (int pass = 0; pass < 2; pass++)
         {
             last = SkipBlankTail(lines, first, last);
-            int rows = EchoRowsAtTail(lines, first, last, nextCommandLine);
+            int rows = EchoRows(lines, first, last, nextCommandLine, fromTail: true);
             if (rows == 0)
             {
                 break;
@@ -269,47 +254,23 @@ internal sealed class TerminalCommandOutputCoordinator
         return last;
     }
 
-    /// <summary>How many rows from <paramref name="first"/> are the echoed command line: the shortest run
-    /// whose joined text contains the command's last line as an echo (ConPTY can leave stale cells after
-    /// it, so not "ends with"; but `ls` must not match the "Tools" of an output row). Zero when the echo
-    /// is not there (C landed after it).</summary>
-    private static int EchoRowsAtHead(List<string> lines, int first, int last, string? commandLine, bool blankBefore)
+    /// <summary>How many rows at the head (or, <paramref name="fromTail"/>, at the tail) of [first, last) are the echoed
+    /// command line, with its prompt: the shortest run whose joined text contains the command's last line as an echo
+    /// (ConPTY can leave stale cells after it, so not "ends with"; but `ls` must not match the "Tools" of an output row).
+    /// Zero when the echo is not there (C landed after it).</summary>
+    private static int EchoRows(
+        List<string> lines, int first, int last, string? commandLine, bool fromTail, bool blankBefore = false, int limit = MaxEchoRows)
     {
-        if (LastLine(commandLine) is not { } tail)
+        if (LastLine(commandLine) is { } tail)
         {
-            return 0;
-        }
-
-        string joined = string.Empty;
-        for (int count = 1; count <= Math.Min(MaxEchoRows, last - first); count++)
-        {
-            joined += lines[first + count - 1];
-            if (ContainsEcho(joined, tail, blankBefore))
+            string joined = string.Empty;
+            for (int count = 1; count <= Math.Min(limit, last - first); count++)
             {
-                return count;
-            }
-        }
-
-        return 0;
-    }
-
-    /// <summary>How many rows before <paramref name="last"/> (never reaching back past <paramref name="first"/>)
-    /// are the next prompt and the next command's echo.</summary>
-    private static int EchoRowsAtTail(List<string> lines, int first, int last, string? nextCommandLine)
-    {
-        if (LastLine(nextCommandLine) is not { } tail)
-        {
-            return 0;
-        }
-
-        int limit = Math.Min(MaxEchoRows, last - first);
-        for (int count = 1; count <= limit; count++)
-        {
-            int index = last - count;
-            string joined = string.Concat(lines.Skip(index).Take(count));
-            if (ContainsEcho(joined, tail, blankBefore: false))
-            {
-                return count;
+                joined = fromTail ? lines[last - count] + joined : joined + lines[first + count - 1];
+                if (ContainsEcho(joined, tail, blankBefore))
+                {
+                    return count;
+                }
             }
         }
 

@@ -45,7 +45,7 @@ public sealed class TerminalSessionOrchestratorTests
         int resetCount = 0;
         Assert.True(service.TryBeginClose());
 
-        TerminalSessionStartResult result = await service.StartAsync(
+        bool result = await service.StartAsync(
             () =>
             {
                 createCount++;
@@ -55,7 +55,7 @@ public sealed class TerminalSessionOrchestratorTests
             Unwire,
             () => resetCount++);
 
-        Assert.False(result.Started);
+        Assert.False(result);
         Assert.Equal(0, createCount);
         Assert.Equal(1, resetCount);
         Assert.Null(service.Current);
@@ -70,7 +70,7 @@ public sealed class TerminalSessionOrchestratorTests
         var releaseCreate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int wireCount = 0;
         int unwireCount = 0;
-        Task<TerminalSessionStartResult> start = service.StartAsync(
+        Task<bool> start = service.StartAsync(
             async () =>
             {
                 createEntered.SetResult();
@@ -84,9 +84,9 @@ public sealed class TerminalSessionOrchestratorTests
 
         Assert.True(service.TryBeginClose());
         releaseCreate.SetResult();
-        TerminalSessionStartResult result = await start;
+        bool result = await start;
 
-        Assert.False(result.Started);
+        Assert.False(result);
         Assert.Equal(1, wireCount);
         Assert.Equal(1, unwireCount);
         Assert.Equal(1, session.StartCount);
@@ -100,10 +100,9 @@ public sealed class TerminalSessionOrchestratorTests
         var service = new TerminalSessionOrchestrator();
         var failed = new FakeSession { StartError = new InvalidOperationException("start") };
 
-        TerminalSessionStartResult result = await StartAsync(service, failed);
+        bool result = await StartAsync(service, failed);
 
-        Assert.False(result.Started);
-        Assert.Same(failed.StartError, result.Error);
+        Assert.False(result);
         Assert.Equal(1, failed.DisposeCount);
         Assert.Null(service.Current);
     }
@@ -115,14 +114,13 @@ public sealed class TerminalSessionOrchestratorTests
         var session = new FakeSession();
         int unwireCount = 0;
 
-        TerminalSessionStartResult result = await service.StartAsync(
+        bool result = await service.StartAsync(
             () => Task.FromResult<ITerminalSession>(session),
             _ => throw new InvalidOperationException("wire"),
             _ => unwireCount++,
             () => { });
 
-        Assert.False(result.Started);
-        Assert.IsType<InvalidOperationException>(result.Error);
+        Assert.False(result);
         Assert.Equal(1, unwireCount);
         Assert.Equal(1, session.DisposeCount);
         Assert.Null(service.Current);
@@ -135,13 +133,12 @@ public sealed class TerminalSessionOrchestratorTests
         var previous = new FakeSession();
         await StartAsync(service, previous);
 
-        TerminalSessionStartResult result = await service.StartAsync(
+        bool result = await service.StartAsync(
             () => Task.FromResult<ITerminalSession>(new FakeSession()),
             Wire, Unwire,
             () => throw new InvalidOperationException("reset"));
 
-        Assert.False(result.Started);
-        Assert.IsType<InvalidOperationException>(result.Error);
+        Assert.False(result);
         Assert.Equal(1, previous.DisposeCount);
         Assert.Null(service.Current);
     }
@@ -152,11 +149,11 @@ public sealed class TerminalSessionOrchestratorTests
         var service = new TerminalSessionOrchestrator();
         var first = new FakeSession();
         var second = new FakeSession();
-        Assert.True((await StartAsync(service, first)).Started);
+        Assert.True((await StartAsync(service, first)));
 
-        TerminalSessionStartResult result = await StartAsync(service, second);
+        bool result = await StartAsync(service, second);
 
-        Assert.True(result.Started);
+        Assert.True(result);
         Assert.Equal(1, first.DisposeCount);
         Assert.Equal(1, second.StartCount);
         Assert.Same(second, service.Current);
@@ -170,17 +167,17 @@ public sealed class TerminalSessionOrchestratorTests
         await StartAsync(service, session);
         var drainEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDrain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<TerminalSessionStopResult> exit = service.HandleExitAsync(
+        Task<bool> exit = service.HandleExitAsync(
             session, 1, TimeSpan.Zero, _ => { }, Unwire, () => { },
             _ => { drainEntered.SetResult(); return releaseDrain.Task; });
         await drainEntered.Task;
 
-        TerminalSessionStopResult stopped = await service.StopAsync(session, false, Unwire, () => { });
+        bool stopped = await service.StopAsync(session, false, Unwire, () => { });
         releaseDrain.SetResult();
-        TerminalSessionStopResult exited = await exit;
+        bool exited = await exit;
 
-        Assert.True(stopped.Applied);
-        Assert.False(exited.Applied);
+        Assert.True(stopped);
+        Assert.False(exited);
         Assert.Equal(1, session.DisposeCount);
     }
 
@@ -193,7 +190,7 @@ public sealed class TerminalSessionOrchestratorTests
         await StartAsync(service, first);
         var drainEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDrain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<TerminalSessionStopResult> exit = service.HandleExitAsync(
+        Task<bool> exit = service.HandleExitAsync(
             first, 1, TimeSpan.Zero, _ => { }, Unwire, () => { },
             _ => { drainEntered.SetResult(); return releaseDrain.Task; });
         await drainEntered.Task;
@@ -201,7 +198,7 @@ public sealed class TerminalSessionOrchestratorTests
         await StartAsync(service, second);
         releaseDrain.SetResult();
 
-        Assert.False((await exit).Applied);
+        Assert.False((await exit));
         Assert.Same(second, service.Current);
         Assert.Equal(0, second.DisposeCount);
     }
@@ -213,9 +210,9 @@ public sealed class TerminalSessionOrchestratorTests
         var session = new FakeSession();
         await StartAsync(service, session);
 
-        TerminalSessionStopResult result = await service.StopAsync(null, true, Unwire, () => { });
+        bool result = await service.StopAsync(null, true, Unwire, () => { });
 
-        Assert.True(result.Applied);
+        Assert.True(result);
         Assert.Equal(1, session.ForceUnlockCount);
         Assert.Equal(1, session.DisposeCount);
         Assert.Null(service.Current);
@@ -228,11 +225,10 @@ public sealed class TerminalSessionOrchestratorTests
         var session = new FakeSession { DisposeError = new InvalidOperationException("dispose") };
         await StartAsync(service, session);
 
-        TerminalSessionStopResult result = await service.HandleExitAsync(
+        bool result = await service.HandleExitAsync(
             session, 0, TimeSpan.Zero, _ => { }, Unwire, () => { });
 
-        Assert.True(result.Applied);
-        Assert.Same(session.DisposeError, result.Error);
+        Assert.True(result);
     }
 
     [Theory]
@@ -244,14 +240,13 @@ public sealed class TerminalSessionOrchestratorTests
         var session = new FakeSession();
         await StartAsync(service, session);
 
-        TerminalSessionStopResult result = await service.StopAsync(
+        bool result = await service.StopAsync(
             session,
             false,
             _ => { if (failUnwire) throw new InvalidOperationException("unwire"); },
             () => { if (!failUnwire) throw new InvalidOperationException("reset"); });
 
-        Assert.True(result.Applied);
-        Assert.NotNull(result.Error);
+        Assert.True(result);
         Assert.Equal(1, session.DisposeCount);
         Assert.Null(service.Current);
     }
@@ -264,11 +259,11 @@ public sealed class TerminalSessionOrchestratorTests
         var session = new FakeSession { ForceUnlockAction = () => order.Add("force") };
         await StartAsync(service, session);
 
-        TerminalRecoveryResult result = await service.RecoverAsync(
+        TerminalRecoveryStatus result = await service.RecoverAsync(
             session, 1,
             () => { order.Add("restart"); return Task.CompletedTask; });
 
-        Assert.Equal(TerminalRecoveryStatus.Completed, result.Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, result);
         Assert.Equal(["force", "restart"], order);
         Assert.False(service.IsRecovering);
     }
@@ -280,12 +275,12 @@ public sealed class TerminalSessionOrchestratorTests
         var session = new FakeSession();
         await StartAsync(service, session);
 
-        Assert.Equal(TerminalRecoveryStatus.Completed, (await Recover(service, session)).Status);
-        Assert.Equal(TerminalRecoveryStatus.LimitReached, (await Recover(service, session)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, (await Recover(service, session)));
+        Assert.Equal(TerminalRecoveryStatus.LimitReached, (await Recover(service, session)));
         Assert.Equal(1, session.ForceUnlockCount);
 
         service.ResetRecoveryAttempts();
-        Assert.Equal(TerminalRecoveryStatus.Completed, (await Recover(service, session)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, (await Recover(service, session)));
     }
 
     [Fact]
@@ -304,15 +299,15 @@ public sealed class TerminalSessionOrchestratorTests
         };
         await StartAsync(service, session);
 
-        Task<TerminalRecoveryResult> owner = Recover(service, session, maxAttempts: 10, restartError: true);
+        Task<TerminalRecoveryStatus> owner = Recover(service, session, maxAttempts: 10, restartError: true);
         await entered.Task;
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await Recover(service, session, maxAttempts: 10)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await Recover(service, session, maxAttempts: 10)));
         release.SetResult();
-        Assert.Equal(TerminalRecoveryStatus.Failed, (await owner).Status);
+        Assert.Equal(TerminalRecoveryStatus.Failed, (await owner));
         Assert.False(service.IsRecovering);
 
         session.ForceUnlockAction = null;
-        Assert.Equal(TerminalRecoveryStatus.Completed, (await Recover(service, session, maxAttempts: 10)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, (await Recover(service, session, maxAttempts: 10)));
     }
 
     [Fact]
@@ -324,11 +319,11 @@ public sealed class TerminalSessionOrchestratorTests
         await StartAsync(service, stale);
         await StartAsync(service, current);
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await Recover(service, stale, maxAttempts: 10)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await Recover(service, stale, maxAttempts: 10)));
         Assert.True(service.TryBeginClose());
-        TerminalRecoveryResult closing = await service.RecoverAsync(
+        TerminalRecoveryStatus closing = await service.RecoverAsync(
             current, 1, () => Task.CompletedTask);
-        Assert.Equal(TerminalRecoveryStatus.Ignored, closing.Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, closing);
         Assert.Equal(0, current.ForceUnlockCount);
     }
 
@@ -348,7 +343,7 @@ public sealed class TerminalSessionOrchestratorTests
         };
         await StartAsync(service, session);
         int restartCount = 0;
-        Task<TerminalRecoveryResult> recovery = service.RecoverAsync(
+        Task<TerminalRecoveryStatus> recovery = service.RecoverAsync(
             session,
             maxAutomaticAttempts: 1,
             () => { restartCount++; return Task.CompletedTask; });
@@ -356,9 +351,9 @@ public sealed class TerminalSessionOrchestratorTests
 
         Assert.True(service.TryBeginClose());
         releaseForce.SetResult();
-        TerminalRecoveryResult result = await recovery;
+        TerminalRecoveryStatus result = await recovery;
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, result.Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, result);
         Assert.Equal(1, session.ForceUnlockCount);
         Assert.Equal(0, restartCount);
         Assert.False(service.IsRecovering);
@@ -374,7 +369,7 @@ public sealed class TerminalSessionOrchestratorTests
         var releaseAdmission = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int restartCount = 0;
         // Off the test thread: the callbacks block, and run on the caller when the unlock has already finished.
-        Task<TerminalRecoveryResult> recovery = Task.Run(() => service.RecoverAsync(
+        Task<TerminalRecoveryStatus> recovery = Task.Run(() => service.RecoverAsync(
             session,
             maxAutomaticAttempts: 1,
             () => { restartCount++; return Task.CompletedTask; },
@@ -387,9 +382,9 @@ public sealed class TerminalSessionOrchestratorTests
 
         Assert.True(service.TryBeginClose());
         releaseAdmission.SetResult();
-        TerminalRecoveryResult result = await recovery;
+        TerminalRecoveryStatus result = await recovery;
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, result.Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, result);
         Assert.Equal(0, restartCount);
     }
 
@@ -404,7 +399,7 @@ public sealed class TerminalSessionOrchestratorTests
         var restartEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseRestart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Off the test thread: the callbacks block, and run on the caller when the unlock has already finished.
-        Task<TerminalRecoveryResult> recovery = Task.Run(() => service.RecoverAsync(
+        Task<TerminalRecoveryStatus> recovery = Task.Run(() => service.RecoverAsync(
             session,
             maxAutomaticAttempts: 1,
             () =>
@@ -430,7 +425,7 @@ public sealed class TerminalSessionOrchestratorTests
         Assert.False(recovery.IsCompleted);
 
         releaseRestart.SetResult();
-        Assert.Equal(TerminalRecoveryStatus.Completed, (await recovery).Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, (await recovery));
     }
 
     [Fact]
@@ -438,12 +433,12 @@ public sealed class TerminalSessionOrchestratorTests
     {
         var service = new TerminalSessionOrchestrator();
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)));
 
         var session = new FakeSession { IsStalled = true };
         await StartAsync(service, session);
         Assert.True(service.TryBeginClose());
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)));
         Assert.Equal(0, session.StallProbeCount);
         Assert.Equal(0, session.ForceUnlockCount);
     }
@@ -464,14 +459,14 @@ public sealed class TerminalSessionOrchestratorTests
             }
         };
         await StartAsync(service, session);
-        Task<TerminalRecoveryResult> recovery = Recover(service, session, maxAttempts: 10);
+        Task<TerminalRecoveryStatus> recovery = Recover(service, session, maxAttempts: 10);
         await forceEntered.Task;
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)));
         Assert.Equal(0, session.StallProbeCount);
 
         releaseForce.SetResult();
-        Assert.Equal(TerminalRecoveryStatus.Completed, (await recovery).Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, (await recovery));
     }
 
     [Fact]
@@ -489,15 +484,15 @@ public sealed class TerminalSessionOrchestratorTests
                 releaseStart.Task.GetAwaiter().GetResult();
             }
         };
-        Task<TerminalSessionStartResult> start = StartAsync(service, session);
+        Task<bool> start = StartAsync(service, session);
         await startEntered.Task;
         Assert.Same(session, service.Current);
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)).Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await RecoverStalled(service)));
         Assert.Equal(0, session.StallProbeCount);
 
         releaseStart.SetResult();
-        Assert.True((await start).Started);
+        Assert.True((await start));
     }
 
     [Fact]
@@ -509,10 +504,10 @@ public sealed class TerminalSessionOrchestratorTests
         var initial = TimeSpan.FromSeconds(4);
         var idle = TimeSpan.FromSeconds(20);
 
-        TerminalRecoveryResult result = await service.RecoverStalledAsync(
+        TerminalRecoveryStatus result = await service.RecoverStalledAsync(
             initial, idle, 1, () => Task.CompletedTask);
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, result.Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, result);
         Assert.Equal(1, session.StallProbeCount);
         Assert.Equal(initial, session.LastInitialOutputTimeout);
         Assert.Equal(idle, session.LastIdleOutputTimeout);
@@ -531,13 +526,13 @@ public sealed class TerminalSessionOrchestratorTests
         };
         await StartAsync(service, session);
 
-        TerminalRecoveryResult first = await RecoverStalled(
+        TerminalRecoveryStatus first = await RecoverStalled(
             service,
             () => { order.Add("restart"); return Task.CompletedTask; });
-        TerminalRecoveryResult second = await RecoverStalled(service);
+        TerminalRecoveryStatus second = await RecoverStalled(service);
 
-        Assert.Equal(TerminalRecoveryStatus.Completed, first.Status);
-        Assert.Equal(TerminalRecoveryStatus.LimitReached, second.Status);
+        Assert.Equal(TerminalRecoveryStatus.Completed, first);
+        Assert.Equal(TerminalRecoveryStatus.LimitReached, second);
         Assert.Equal(["force", "restart"], order);
         Assert.Equal(2, session.StallProbeCount);
         Assert.Equal(1, session.ForceUnlockCount);
@@ -568,18 +563,18 @@ public sealed class TerminalSessionOrchestratorTests
         };
         await StartAsync(service, session);
 
-        Task<TerminalRecoveryResult> first = Task.Run(() => RecoverStalled(service));
-        Task<TerminalRecoveryResult> second = Task.Run(() => RecoverStalled(service));
+        Task<TerminalRecoveryStatus> first = Task.Run(() => RecoverStalled(service));
+        Task<TerminalRecoveryStatus> second = Task.Run(() => RecoverStalled(service));
         probesReady.Wait();
         releaseProbes.Set();
         await forceEntered.Task;
-        Task<TerminalRecoveryResult> loser = await Task.WhenAny(first, second).WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.Equal(TerminalRecoveryStatus.Ignored, (await loser).Status);
+        Task<TerminalRecoveryStatus> loser = await Task.WhenAny(first, second).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(TerminalRecoveryStatus.Ignored, (await loser));
         releaseForce.SetResult();
-        TerminalRecoveryResult[] results = await Task.WhenAll(first, second);
+        TerminalRecoveryStatus[] results = await Task.WhenAll(first, second);
 
-        Assert.Single(results, result => result.Status == TerminalRecoveryStatus.Completed);
-        Assert.Single(results, result => result.Status == TerminalRecoveryStatus.Ignored);
+        Assert.Single(results, result => result == TerminalRecoveryStatus.Completed);
+        Assert.Single(results, result => result == TerminalRecoveryStatus.Ignored);
         Assert.Equal(2, session.StallProbeCount);
         Assert.Equal(1, session.ForceUnlockCount);
     }
@@ -592,14 +587,14 @@ public sealed class TerminalSessionOrchestratorTests
         await StartAsync(service, session);
         int restartCount = 0;
 
-        TerminalRecoveryResult result = await service.RecoverStalledAsync(
+        TerminalRecoveryStatus result = await service.RecoverStalledAsync(
             TimeSpan.FromSeconds(4),
             TimeSpan.FromSeconds(20),
             1,
             () => { restartCount++; return Task.CompletedTask; },
             () => Assert.True(service.TryBeginClose()));
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, result.Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, result);
         Assert.Equal(0, session.ForceUnlockCount);
         Assert.Equal(0, restartCount);
     }
@@ -613,10 +608,10 @@ public sealed class TerminalSessionOrchestratorTests
         await StartAsync(service, stalled);
         var createEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseCreate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<TerminalSessionStartResult>? transition = null;
+        Task<bool>? transition = null;
         int restartCount = 0;
 
-        TerminalRecoveryResult result = await service.RecoverStalledAsync(
+        TerminalRecoveryStatus result = await service.RecoverStalledAsync(
             TimeSpan.FromSeconds(4),
             TimeSpan.FromSeconds(20),
             1,
@@ -633,15 +628,15 @@ public sealed class TerminalSessionOrchestratorTests
                 () => { }));
         await createEntered.Task;
 
-        Assert.Equal(TerminalRecoveryStatus.Ignored, result.Status);
+        Assert.Equal(TerminalRecoveryStatus.Ignored, result);
         Assert.Equal(0, stalled.ForceUnlockCount);
         Assert.Equal(0, restartCount);
 
         releaseCreate.SetResult();
-        Assert.True((await transition!).Started);
+        Assert.True((await transition!));
     }
 
-    private static Task<TerminalRecoveryResult> Recover(
+    private static Task<TerminalRecoveryStatus> Recover(
         TerminalSessionOrchestrator service,
         FakeSession session,
         int maxAttempts = 1,
@@ -652,7 +647,7 @@ public sealed class TerminalSessionOrchestratorTests
                 ? Task.FromException(new InvalidOperationException("restart"))
                 : Task.CompletedTask);
 
-    private static Task<TerminalRecoveryResult> RecoverStalled(
+    private static Task<TerminalRecoveryStatus> RecoverStalled(
         TerminalSessionOrchestrator service,
         Func<Task>? restart = null) =>
         service.RecoverStalledAsync(
@@ -661,7 +656,7 @@ public sealed class TerminalSessionOrchestratorTests
             1,
             restart ?? (() => Task.CompletedTask));
 
-    private static Task<TerminalSessionStartResult> StartAsync(
+    private static Task<bool> StartAsync(
         TerminalSessionOrchestrator service,
         FakeSession session) =>
         service.StartAsync(() => Task.FromResult<ITerminalSession>(session), Wire, Unwire, () => { });

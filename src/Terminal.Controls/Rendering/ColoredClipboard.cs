@@ -21,17 +21,10 @@ internal readonly record struct StyledRun(
 /// プレーンテキストを生成する。<see cref="Background"/>/<see cref="Foreground"/> は
 /// コンテナ（<c>&lt;pre&gt;</c> や RTF 全体）の既定色に使う。
 /// </summary>
-internal sealed class StyledSelection(
-    IReadOnlyList<IReadOnlyList<StyledRun>> lines,
-    Color foreground,
-    Color background)
-{
-    public IReadOnlyList<IReadOnlyList<StyledRun>> Lines { get; } = lines;
-
-    public Color Foreground { get; } = foreground;
-
-    public Color Background { get; } = background;
-}
+internal sealed record StyledSelection(
+    IReadOnlyList<IReadOnlyList<StyledRun>> Lines,
+    Color Foreground,
+    Color Background);
 
 /// <summary>
 /// 装飾付き選択（<see cref="StyledSelection"/>）を CF_HTML・RTF・プレーンテキストの各文字列へ
@@ -55,33 +48,14 @@ internal static class ColoredClipboardWriter
     /// <summary>選択を CF_HTML（クリップボード用の必須ヘッダ付き HTML）へ変換する。</summary>
     public static string BuildHtml(StyledSelection selection)
     {
-        ArgumentNullException.ThrowIfNull(selection);
-
         string fragment = BuildHtmlFragment(selection);
+        // 各オフセットは UTF-8 のバイト位置で数える（CF_HTML はバイトオフセット規定）。
+        int startHtml = Header(0, 0, 0, 0).Length;
+        int startFragment = startHtml + HtmlPrefix.Length;
+        int endFragment = startFragment + Encoding.UTF8.GetByteCount(fragment);
+        return Header(startHtml, endFragment + HtmlSuffix.Length, startFragment, endFragment) + HtmlPrefix + fragment + HtmlSuffix;
 
-        // ヘッダ長はダミー値でも実値でも 10 桁固定なので一定。各オフセットは UTF-8 の
-        // バイト位置で数える（CF_HTML はバイトオフセット規定）。
-        int headerBytes = Encoding.UTF8.GetByteCount(
-            string.Format(CultureInfo.InvariantCulture, HtmlHeaderFormat, 0, 0, 0, 0));
-
-        int prefixBytes = Encoding.UTF8.GetByteCount(HtmlPrefix);
-        int fragmentBytes = Encoding.UTF8.GetByteCount(fragment);
-        int suffixBytes = Encoding.UTF8.GetByteCount(HtmlSuffix);
-
-        int startHtml = headerBytes;
-        int startFragment = headerBytes + prefixBytes;
-        int endFragment = startFragment + fragmentBytes;
-        int endHtml = headerBytes + prefixBytes + fragmentBytes + suffixBytes;
-
-        string header = string.Format(
-            CultureInfo.InvariantCulture,
-            HtmlHeaderFormat,
-            startHtml,
-            endHtml,
-            startFragment,
-            endFragment);
-
-        return header + HtmlPrefix + fragment + HtmlSuffix;
+        static string Header(params object[] offsets) => string.Format(CultureInfo.InvariantCulture, HtmlHeaderFormat, offsets);
     }
 
     private static string BuildHtmlFragment(StyledSelection selection)
@@ -128,7 +102,7 @@ internal static class ColoredClipboardWriter
                 }
 
                 builder.Append("\">");
-                AppendHtmlEscaped(builder, run.Text);
+                builder.Append(run.Text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;"));
                 builder.Append("</span>");
             }
         }
@@ -137,39 +111,12 @@ internal static class ColoredClipboardWriter
         return builder.ToString();
     }
 
-    private static void AppendHtmlEscaped(StringBuilder builder, string text)
-    {
-        foreach (char ch in text)
-        {
-            switch (ch)
-            {
-                case '&':
-                    builder.Append("&amp;");
-                    break;
-                case '<':
-                    builder.Append("&lt;");
-                    break;
-                case '>':
-                    builder.Append("&gt;");
-                    break;
-                case '"':
-                    builder.Append("&quot;");
-                    break;
-                default:
-                    builder.Append(ch);
-                    break;
-            }
-        }
-    }
-
     private static string ToHtmlColor(Color color)
         => string.Create(CultureInfo.InvariantCulture, $"#{color.R:x2}{color.G:x2}{color.B:x2}");
 
     /// <summary>選択を RTF（カラーテーブル付き）へ変換する。</summary>
     public static string BuildRtf(StyledSelection selection)
     {
-        ArgumentNullException.ThrowIfNull(selection);
-
         // 使用する全色を重複なく採番する。RTF のカラーテーブルはインデックス 0 が
         // 「自動」（先頭のセミコロン）なので、実際の色は 1 番から割り当てる。
         var colorIndices = new Dictionary<Color, int>();
@@ -244,37 +191,20 @@ internal static class ColoredClipboardWriter
     {
         foreach (char ch in text)
         {
-            switch (ch)
+            if (ch >= 0x80)
             {
-                case '\\':
-                    builder.Append("\\\\");
-                    break;
-                case '{':
-                    builder.Append("\\{");
-                    break;
-                case '}':
-                    builder.Append("\\}");
-                    break;
-                default:
-                    if (ch < 0x80)
-                    {
-                        builder.Append(ch);
-                    }
-                    else
-                    {
-                        // 非 ASCII は \uN? で表す。N は符号付き 16bit（UTF-16 コードユニット）、
-                        // 続く '?' は Unicode 非対応リーダー向けのフォールバック文字。
-                        int code = ch;
-                        if (code > 32767)
-                        {
-                            code -= 65536;
-                        }
-
-                        builder.Append("\\u").Append(code).Append('?');
-                    }
-
-                    break;
+                // 非 ASCII は \uN? で表す。N は符号付き 16bit（UTF-16 コードユニット）、
+                // 続く '?' は Unicode 非対応リーダー向けのフォールバック文字。
+                builder.Append("\\u").Append((int)unchecked((short)ch)).Append('?');
+                continue;
             }
+
+            if (ch is '\\' or '{' or '}')
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(ch);
         }
     }
 }

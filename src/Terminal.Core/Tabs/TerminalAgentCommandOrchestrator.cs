@@ -9,36 +9,10 @@ internal sealed record TerminalAgentCommandHost(
     Func<int, string> CaptureFrom,
     Action<Action> Dispatch);
 
-internal interface ITerminalAgentTimeoutScheduler
-{
-    IDisposable Schedule(TimeSpan delay, Action callback);
-}
-
-internal sealed class TerminalAgentTimeoutScheduler : ITerminalAgentTimeoutScheduler
-{
-    public IDisposable Schedule(TimeSpan delay, Action callback)
-    {
-        var source = new CancellationTokenSource(delay);
-        CancellationTokenRegistration registration = source.Token.Register(callback);
-        return new TimeoutRegistration(source, registration);
-    }
-
-    private sealed class TimeoutRegistration(
-        CancellationTokenSource source,
-        CancellationTokenRegistration registration) : IDisposable
-    {
-        public void Dispose()
-        {
-            registration.Dispose();
-            source.Dispose();
-        }
-    }
-}
-
 internal sealed class TerminalAgentCommandOrchestrator(
     TerminalAgentCommandCoordinator coordinator,
     TerminalAgentCommandHost host,
-    ITerminalAgentTimeoutScheduler timeoutScheduler,
+    Func<TimeSpan, Action, IDisposable> scheduleTimeout,
     TimeSpan timeout)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -80,7 +54,7 @@ internal sealed class TerminalAgentCommandOrchestrator(
                 coordinator.Begin(command, markerId, outputStartLine);
             using CancellationTokenRegistration cancellationRegistration = cancellationToken.Register(() =>
                 host.Dispatch(() => Cancel(execution)));
-            using IDisposable timeoutRegistration = timeoutScheduler.Schedule(
+            using IDisposable timeoutRegistration = scheduleTimeout(
                 timeout,
                 () => host.Dispatch(() => Timeout(execution)));
 

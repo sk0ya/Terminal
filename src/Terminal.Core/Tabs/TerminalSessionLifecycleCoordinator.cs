@@ -12,7 +12,6 @@ internal sealed class TerminalSessionLifecycleCoordinator
     private long? _exitOwnerGeneration;
 
     public ITerminalSession? Current { get; private set; }
-    public long Generation => _generation;
     public bool IsTransitionActive { get; private set; }
 
     public async Task BeginTransitionAsync()

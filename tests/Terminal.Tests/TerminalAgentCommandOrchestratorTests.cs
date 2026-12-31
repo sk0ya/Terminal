@@ -100,7 +100,7 @@ public sealed class TerminalAgentCommandOrchestratorTests
                     () => InterruptCount++,
                     _ => CapturedOutput,
                     action => { DispatchCount++; action(); }),
-                Timeout,
+                Timeout.Schedule,
                 TimeSpan.FromMinutes(10));
         }
 
@@ -114,7 +114,7 @@ public sealed class TerminalAgentCommandOrchestratorTests
         public int DispatchCount { get; private set; }
     }
 
-    private sealed class FakeTimeoutScheduler : ITerminalAgentTimeoutScheduler
+    private sealed class FakeTimeoutScheduler
     {
         private Action? _callback;
 

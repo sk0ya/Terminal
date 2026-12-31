@@ -27,27 +27,16 @@ internal sealed class FontFallbackResolver
 
     private static readonly string[] FallbackFamilyNames = ["Segoe UI Emoji", .. WideFallbackFamilyNames];
 
-    private readonly GlyphTypeface _primaryGlyphTypeface;
-    private readonly GlyphTypeface[] _fallbackGlyphTypefaces;
+    // The primary font first, then the fallbacks that are installed.
+    private readonly GlyphTypeface[] _glyphTypefaces;
     private readonly Dictionary<int, GlyphTypeface?> _cache = [];
 
-    public FontFallbackResolver(Typeface primaryTypeface)
-    {
-        primaryTypeface.TryGetGlyphTypeface(out GlyphTypeface? primary);
-        _primaryGlyphTypeface = primary!;
-
-        var fallbacks = new List<GlyphTypeface>();
-        foreach (string name in FallbackFamilyNames)
-        {
-            var tf = new Typeface(name);
-            if (tf.TryGetGlyphTypeface(out GlyphTypeface? gtf))
-            {
-                fallbacks.Add(gtf);
-            }
-        }
-
-        _fallbackGlyphTypefaces = [.. fallbacks];
-    }
+    public FontFallbackResolver(Typeface primaryTypeface) =>
+        _glyphTypefaces = [.. FallbackFamilyNames
+            .Select(static name => new Typeface(name))
+            .Prepend(primaryTypeface)
+            .Select(static typeface => typeface.TryGetGlyphTypeface(out GlyphTypeface? glyphs) ? glyphs : null)
+            .OfType<GlyphTypeface>()];
 
     public GlyphTypeface? Resolve(int codepoint)
     {
@@ -56,24 +45,7 @@ internal sealed class FontFallbackResolver
             return cached;
         }
 
-        GlyphTypeface? result = null;
-        if (_primaryGlyphTypeface is not null &&
-            _primaryGlyphTypeface.CharacterToGlyphMap.ContainsKey(codepoint))
-        {
-            result = _primaryGlyphTypeface;
-        }
-        else
-        {
-            foreach (GlyphTypeface fallback in _fallbackGlyphTypefaces)
-            {
-                if (fallback.CharacterToGlyphMap.ContainsKey(codepoint))
-                {
-                    result = fallback;
-                    break;
-                }
-            }
-        }
-
+        GlyphTypeface? result = Array.Find(_glyphTypefaces, typeface => typeface.CharacterToGlyphMap.ContainsKey(codepoint));
         _cache[codepoint] = result;
         return result;
     }

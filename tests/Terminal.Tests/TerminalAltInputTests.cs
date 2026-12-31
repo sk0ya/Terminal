@@ -133,7 +133,7 @@ public sealed class TerminalAltInputTests
             .GetField("_sessionOrchestrator", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(view)!;
         Assert.True(orchestrator.StartAsync(() => Task.FromResult<ITerminalSession>(session), _ => { }, _ => { }, () => { })
-            .GetAwaiter().GetResult().Started);
+            .GetAwaiter().GetResult());
         return (view, session.Writes);
     }
 

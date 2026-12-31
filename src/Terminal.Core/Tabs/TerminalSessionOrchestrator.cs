@@ -2,16 +2,6 @@ using Terminal.Sessions;
 
 namespace Terminal.Tabs;
 
-internal sealed record TerminalSessionStartResult(
-    bool Started,
-    Exception? Error = null,
-    Exception? CleanupError = null,
-    Exception? PreviousCleanupError = null);
-
-internal sealed record TerminalSessionStopResult(
-    bool Applied,
-    Exception? Error = null);
-
 internal enum TerminalRecoveryStatus
 {
     Completed,
@@ -19,8 +9,6 @@ internal enum TerminalRecoveryStatus
     LimitReached,
     Failed
 }
-
-internal sealed record TerminalRecoveryResult(TerminalRecoveryStatus Status, Exception? Error = null);
 
 internal sealed class TerminalSessionOrchestrator
 {
@@ -47,57 +35,44 @@ internal sealed class TerminalSessionOrchestrator
         }
     }
 
-    public Task<TerminalRecoveryResult> RecoverStalledAsync(
+    public Task<TerminalRecoveryStatus> RecoverStalledAsync(
         TimeSpan initialOutputTimeout,
         TimeSpan idleOutputTimeout,
         int maxAutomaticAttempts,
         Func<Task> restart,
         Action? afterStallProbe = null)
     {
-        ITerminalSession? session = Current;
-        if (session is null || IsRecovering || IsTransitionActive || IsClosing)
+        if (Current is { } session && !IsBusy && session.IsOutputStalled(initialOutputTimeout, idleOutputTimeout))
         {
-            return Task.FromResult(new TerminalRecoveryResult(TerminalRecoveryStatus.Ignored));
+            afterStallProbe?.Invoke();
+            if (!IsBusy)
+            {
+                return RecoverAsync(session, maxAutomaticAttempts, restart);
+            }
         }
 
-        if (!session.IsOutputStalled(initialOutputTimeout, idleOutputTimeout))
-        {
-            return Task.FromResult(new TerminalRecoveryResult(TerminalRecoveryStatus.Ignored));
-        }
-
-        afterStallProbe?.Invoke();
-        if (!_lifecycle.IsCurrent(session) || IsRecovering || IsTransitionActive || IsClosing)
-        {
-            return Task.FromResult(new TerminalRecoveryResult(TerminalRecoveryStatus.Ignored));
-        }
-
-        return RecoverAsync(
-            session,
-            maxAutomaticAttempts,
-            restart);
+        return Task.FromResult(TerminalRecoveryStatus.Ignored);
     }
 
-    public async Task<TerminalRecoveryResult> RecoverAsync(
+    private bool IsBusy => IsRecovering || IsTransitionActive || IsClosing;
+
+    public async Task<TerminalRecoveryStatus> RecoverAsync(
         ITerminalSession? session,
         int maxAutomaticAttempts,
         Func<Task> restart,
         Action? beforeRestartAdmission = null)
     {
-        if (session is null || !_lifecycle.IsCurrent(session) || IsClosing)
+        if (session is null || !_lifecycle.IsCurrent(session) || IsClosing ||
+            Interlocked.CompareExchange(ref _isRecovering, 1, 0) != 0)
         {
-            return new(TerminalRecoveryStatus.Ignored);
-        }
-
-        if (Interlocked.CompareExchange(ref _isRecovering, 1, 0) != 0)
-        {
-            return new(TerminalRecoveryStatus.Ignored);
+            return TerminalRecoveryStatus.Ignored;
         }
 
         try
         {
             if (AutoRecoveryAttempts >= maxAutomaticAttempts)
             {
-                return new(TerminalRecoveryStatus.LimitReached);
+                return TerminalRecoveryStatus.LimitReached;
             }
 
             Interlocked.Increment(ref _autoRecoveryAttempts);
@@ -109,18 +84,18 @@ internal sealed class TerminalSessionOrchestrator
             {
                 if (!_lifecycle.IsCurrent(session) || IsClosing)
                 {
-                    return new(TerminalRecoveryStatus.Ignored);
+                    return TerminalRecoveryStatus.Ignored;
                 }
 
                 restartTask = restart();
             }
 
             await restartTask;
-            return new(TerminalRecoveryStatus.Completed);
+            return TerminalRecoveryStatus.Completed;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return new(TerminalRecoveryStatus.Failed, ex);
+            return TerminalRecoveryStatus.Failed;
         }
         finally
         {
@@ -128,7 +103,8 @@ internal sealed class TerminalSessionOrchestrator
         }
     }
 
-    public async Task<TerminalSessionStartResult> StartAsync(
+    /// <summary>Replaces the current session. False when closing, or when the new one could not start.</summary>
+    public async Task<bool> StartAsync(
         Func<Task<ITerminalSession>> createSession,
         Action<ITerminalSession> wireEvents,
         Action<ITerminalSession> unwireEvents,
@@ -137,37 +113,37 @@ internal sealed class TerminalSessionOrchestrator
         await _lifecycle.BeginTransitionAsync();
         try
         {
-            ITerminalSession? previous = _lifecycle.DetachCurrent();
-            Exception? previousCleanupError = TryInvoke(previous, unwireEvents);
-            previousCleanupError = Combine(previousCleanupError, await DisposeAsync(previous));
             ITerminalSession? candidate = null;
-            bool attached = false;
+            bool started = false;
             try
             {
+                await ReleaseAsync(_lifecycle.DetachCurrent(), unwireEvents);
                 resetView();
-                if (IsClosing)
+                if (!IsClosing)
                 {
-                    return new(false, PreviousCleanupError: previousCleanupError);
+                    candidate = await createSession();
+                    wireEvents(candidate);
+                    _lifecycle.Attach(candidate);
+                    await Task.Run(candidate.Start);
+                    started = !IsClosing;
                 }
-
-                candidate = await createSession();
-                wireEvents(candidate);
-                _lifecycle.Attach(candidate);
-                attached = true;
-                await Task.Run(candidate.Start);
-                if (IsClosing)
-                {
-                    Exception? cleanupError = await CleanupCandidateAsync(candidate, attached, unwireEvents);
-                    return new(false, CleanupError: cleanupError, PreviousCleanupError: previousCleanupError);
-                }
-
-                return new(true, PreviousCleanupError: previousCleanupError);
             }
-            catch (Exception error)
+            catch (Exception)
             {
-                Exception? cleanupError = await CleanupCandidateAsync(candidate, attached, unwireEvents);
-                return new(false, error, cleanupError, previousCleanupError);
+                // The candidate is released below, as when a close overtook it.
             }
+
+            if (!started && candidate is not null)
+            {
+                if (_lifecycle.IsCurrent(candidate))
+                {
+                    _lifecycle.DetachCurrent();
+                }
+
+                await ReleaseAsync(candidate, unwireEvents);
+            }
+
+            return started;
         }
         finally
         {
@@ -175,7 +151,8 @@ internal sealed class TerminalSessionOrchestrator
         }
     }
 
-    public async Task<TerminalSessionStopResult> StopAsync(
+    /// <summary>False when <paramref name="expectedSession"/> is no longer the current one.</summary>
+    public async Task<bool> StopAsync(
         ITerminalSession? expectedSession,
         bool forceTerminate,
         Action<ITerminalSession> unwireEvents,
@@ -186,35 +163,11 @@ internal sealed class TerminalSessionOrchestrator
         {
             if (!_lifecycle.MatchesExpected(expectedSession))
             {
-                return new(false);
+                return false;
             }
 
-            ITerminalSession? session = _lifecycle.DetachCurrent();
-            Exception? error = TryInvoke(session, unwireEvents);
-            try
-            {
-                resetView();
-            }
-            catch (Exception ex)
-            {
-                error = Combine(error, ex);
-            }
-
-            if (forceTerminate && session is not null)
-            {
-                try
-                {
-                    _ = await Task.Run(() => session.TryForceUnlock());
-                }
-                catch (Exception ex)
-                {
-                    error = Combine(error, ex);
-                }
-            }
-
-            error = Combine(error, await DisposeAsync(session));
-
-            return new(true, error);
+            await ReleaseAsync(_lifecycle.DetachCurrent(), unwireEvents, resetView, forceTerminate);
+            return true;
         }
         finally
         {
@@ -222,7 +175,8 @@ internal sealed class TerminalSessionOrchestrator
         }
     }
 
-    public async Task<TerminalSessionStopResult> HandleExitAsync(
+    /// <summary>The process ended: takes in the output still on its way, then stops the session unless another replaced it.</summary>
+    public async Task<bool> HandleExitAsync(
         ITerminalSession session,
         int drainPasses,
         TimeSpan drainInterval,
@@ -235,92 +189,77 @@ internal sealed class TerminalSessionOrchestrator
         {
             if (!_lifecycle.TryClaimExit(session, out long generation))
             {
-                return new(false);
+                return false;
             }
 
             delay ??= Task.Delay;
-            for (int pass = 0; pass < drainPasses; pass++)
+            for (int pass = 0; _lifecycle.ShouldContinueExit(session, generation); pass++)
             {
-                if (!_lifecycle.ShouldContinueExit(session, generation))
+                bool drained = pass >= drainPasses;
+                flushOutput(drained);
+                if (drained)
                 {
-                    return new(false);
+                    return await StopAsync(session, false, unwireEvents, resetView);
                 }
 
-                flushOutput(false);
                 await delay(drainInterval);
             }
-
-            if (!_lifecycle.ShouldContinueExit(session, generation))
-            {
-                return new(false);
-            }
-
-            flushOutput(true);
-            return await StopAsync(session, false, unwireEvents, resetView);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return new(false, ex);
+            // Nobody waits for the outcome.
         }
+
+        return false;
     }
 
-    private async Task<Exception?> CleanupCandidateAsync(
-        ITerminalSession? candidate,
-        bool attached,
-        Action<ITerminalSession> unwireEvents)
-    {
-        if (candidate is null)
-        {
-            return null;
-        }
-
-        if (attached && _lifecycle.IsCurrent(candidate))
-        {
-            _ = _lifecycle.DetachCurrent();
-        }
-
-        Exception? error = TryInvoke(candidate, unwireEvents);
-        return Combine(error, await DisposeAsync(candidate));
-    }
-
-    private static Exception? TryInvoke(
+    /// <summary>Lets go of a session. Every step runs even if the one before failed: the session must be disposed either way.</summary>
+    private async Task ReleaseAsync(
         ITerminalSession? session,
-        Action<ITerminalSession> callback)
+        Action<ITerminalSession> unwireEvents,
+        Action? resetView = null,
+        bool forceTerminate = false)
     {
+        if (session is not null)
+        {
+            Quietly(() => unwireEvents(session));
+        }
+
+        if (resetView is not null)
+        {
+            Quietly(resetView);
+        }
+
         if (session is null)
         {
-            return null;
+            return;
         }
 
-        try
+        if (forceTerminate)
         {
-            callback(session);
-            return null;
+            await Task.Run(() => Quietly(() => session.TryForceUnlock()));
         }
-        catch (Exception ex)
+
+        if (_lifecycle.TryClaimDisposal(session))
         {
-            return ex;
+            try
+            {
+                await Task.Run(() => session.DisposeAsync().AsTask());
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 
-    private static Exception? Combine(Exception? first, Exception? second) =>
-        first is null ? second : second is null ? first : new AggregateException(first, second);
-
-    private async Task<Exception?> DisposeAsync(ITerminalSession? session)
+    private static void Quietly(Action action)
     {
-        if (session is null || !_lifecycle.TryClaimDisposal(session))
-        {
-            return null;
-        }
-
         try
         {
-            await Task.Run(() => session.DisposeAsync().AsTask());
-            return null;
+            action();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return ex;
         }
     }
 }

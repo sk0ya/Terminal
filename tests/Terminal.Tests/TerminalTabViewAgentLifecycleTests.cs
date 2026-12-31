@@ -231,12 +231,12 @@ public sealed class TerminalTabViewAgentLifecycleTests
         public static void Attach(TerminalTabView view, FakeAgentSession session)
         {
             var orchestrator = (TerminalSessionOrchestrator)OrchestratorField.GetValue(view)!;
-            TerminalSessionStartResult started = Await(orchestrator.StartAsync(
+            bool started = Await(orchestrator.StartAsync(
                 () => Task.FromResult<ITerminalSession>(session),
                 _ => { },
                 _ => { },
                 () => { }));
-            Assert.True(started.Started);
+            Assert.True(started);
         }
 
         public static void SetShellIntegration(TerminalTabView view, bool active)

@@ -24,10 +24,6 @@ internal static class TerminalHyperlinkDetector
         int textIndex,
         out TerminalHyperlinkMatch match)
     {
-        ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(textCellMap);
-        ArgumentNullException.ThrowIfNull(explicitSegments);
-
         match = default;
         if (textIndex < 0 || textIndex >= text.Length)
         {
@@ -70,15 +66,6 @@ internal static class TerminalHyperlinkDetector
         out int matchStart,
         out int matchLength)
     {
-        ArgumentNullException.ThrowIfNull(text);
-        target = null;
-        matchStart = 0;
-        matchLength = 0;
-        if (text.Length == 0 || textIndex < 0 || textIndex >= text.Length)
-        {
-            return false;
-        }
-
         // A URL can also resemble a path. Preserve URL precedence independently of regex order.
         return TryMatchAt(UrlPattern, text, textIndex, out target, out matchStart, out matchLength)
             || TryMatchAt(FilePathPattern, text, textIndex, out target, out matchStart, out matchLength);
@@ -97,7 +84,7 @@ internal static class TerminalHyperlinkDetector
         matchLength = 0;
         foreach (Match candidate in pattern.Matches(text))
         {
-            int length = TrimTrailingPunctuation(candidate.Value);
+            int length = candidate.ValueSpan.TrimEnd(".,;:!?)]}>\"'").Length;
             if (length <= 0 || textIndex < candidate.Index || textIndex >= candidate.Index + length)
             {
                 continue;
@@ -110,18 +97,6 @@ internal static class TerminalHyperlinkDetector
         }
 
         return false;
-    }
-
-    private static int TrimTrailingPunctuation(string value)
-    {
-        int length = value.Length;
-        while (length > 0 && value[length - 1] is
-               '.' or ',' or ';' or ':' or '!' or '?' or ')' or ']' or '}' or '>' or '"' or '\'')
-        {
-            length--;
-        }
-
-        return length;
     }
 }
 

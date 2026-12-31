@@ -180,16 +180,6 @@ public sealed class TerminalHistoryCoordinatorTests
     }
 
     [Fact]
-    public void SeedingCanBeginOnlyOnce()
-    {
-        var coordinator = new TerminalHistoryCoordinator(limit: 10);
-
-        Assert.True(coordinator.TryBeginSeed());
-        Assert.False(coordinator.TryBeginSeed());
-        Assert.True(coordinator.IsSeeded);
-    }
-
-    [Fact]
     public void SeedOnceLoadsAndMergesHistoryOnlyOnFirstAttempt()
     {
         var coordinator = new TerminalHistoryCoordinator(limit: 10);

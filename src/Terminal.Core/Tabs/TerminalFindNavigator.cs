@@ -30,42 +30,22 @@ public static class TerminalFindNavigator
     }
 
     /// <summary>
-    /// 指定位置（<paramref name="fromLine"/>, <paramref name="fromColumn"/>）を起点に、順方向なら
-    /// その位置以降で最初、逆方向ならその位置以前で最後の一致インデックスを返す。該当が無ければ
-    /// 末尾↔先頭にラップする。一覧が空なら -1。検索語入力時に「今見ている位置に近い一致」を
+    /// 指定位置（<paramref name="fromLine"/>, <paramref name="fromColumn"/>）以降で最初の一致インデックスを返す。
+    /// 該当が無ければ先頭にラップする。一覧が空なら -1。検索語入力時に「今見ている位置に近い一致」を
     /// 現在一致として選ぶために用いる。
     /// </summary>
-    public static int SeedIndex(IReadOnlyList<TerminalMatch> matches, int fromLine, int fromColumn, bool forward)
+    public static int SeedIndex(IReadOnlyList<TerminalMatch> matches, int fromLine, int fromColumn)
     {
-        if (matches is null || matches.Count == 0)
-        {
-            return -1;
-        }
-
-        if (forward)
-        {
-            for (int i = 0; i < matches.Count; i++)
-            {
-                TerminalMatch m = matches[i];
-                if (m.LineIndex > fromLine || (m.LineIndex == fromLine && m.Column >= fromColumn))
-                {
-                    return i;
-                }
-            }
-
-            return 0;
-        }
-
-        for (int i = matches.Count - 1; i >= 0; i--)
+        for (int i = 0; i < matches.Count; i++)
         {
             TerminalMatch m = matches[i];
-            if (m.LineIndex < fromLine || (m.LineIndex == fromLine && m.Column <= fromColumn))
+            if (m.LineIndex > fromLine || (m.LineIndex == fromLine && m.Column >= fromColumn))
             {
                 return i;
             }
         }
 
-        return matches.Count - 1;
+        return matches.Count == 0 ? -1 : 0;
     }
 
     /// <summary>

@@ -15,12 +15,12 @@ public sealed class TerminalTabViewSessionWatchdogTests
             var view = new TerminalTabView();
             var session = new ThrowingStallSession();
             var orchestrator = (TerminalSessionOrchestrator)GetField(view, "_sessionOrchestrator");
-            TerminalSessionStartResult started = orchestrator.StartAsync(
+            bool started = orchestrator.StartAsync(
                 () => Task.FromResult<ITerminalSession>(session),
                 _ => { },
                 _ => { },
                 () => { }).GetAwaiter().GetResult();
-            Assert.True(started.Started);
+            Assert.True(started);
 
             TargetInvocationException error = Assert.Throws<TargetInvocationException>(() =>
                 Invoke(view, "SessionWatchdog_Tick", null, EventArgs.Empty));

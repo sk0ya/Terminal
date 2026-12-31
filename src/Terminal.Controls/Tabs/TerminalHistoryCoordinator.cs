@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Windows.Input;
 
 namespace Terminal.Tabs;
@@ -61,30 +62,12 @@ internal sealed class TerminalHistoryCoordinator(int limit)
         return true;
     }
 
-    public bool TryBeginSeed()
-    {
-        if (IsSeeded)
-        {
-            return false;
-        }
-
-        IsSeeded = true;
-        return true;
-    }
-
     public void SeedOnce(Func<IReadOnlyList<string>> loadHistory)
     {
-        ArgumentNullException.ThrowIfNull(loadHistory);
-
-        if (!TryBeginSeed())
+        if (!IsSeeded)
         {
-            return;
-        }
-
-        IReadOnlyList<string> past = loadHistory();
-        if (past.Count > 0)
-        {
-            MergeSeedHistory(past);
+            IsSeeded = true;
+            MergeSeedHistory(loadHistory());
         }
     }
 
@@ -230,56 +213,25 @@ internal sealed class TerminalHistoryCoordinator(int limit)
         int textIndex = 0;
         int previousMatch = -2;
         int consecutive = 0;
-
-        foreach (char rawQueryChar in query)
+        foreach (char queryChar in query.Where(static c => !char.IsWhiteSpace(c)).Select(char.ToLowerInvariant))
         {
-            if (char.IsWhiteSpace(rawQueryChar))
+            while (textIndex < text.Length && char.ToLowerInvariant(text[textIndex]) != queryChar)
             {
-                continue;
-            }
-
-            char queryChar = char.ToLowerInvariant(rawQueryChar);
-            bool found = false;
-            for (; textIndex < text.Length; textIndex++)
-            {
-                if (char.ToLowerInvariant(text[textIndex]) != queryChar)
-                {
-                    continue;
-                }
-
-                int charScore = 1;
-                if (textIndex == previousMatch + 1)
-                {
-                    consecutive++;
-                    charScore += 5 + consecutive;
-                }
-                else
-                {
-                    consecutive = 0;
-                }
-
-                if (textIndex == 0)
-                {
-                    charScore += 8;
-                }
-                else if (IsWordBoundary(text[textIndex - 1]))
-                {
-                    charScore += 6;
-                }
-
-                indices.Add(textIndex);
-                score += charScore;
-                previousMatch = textIndex;
                 textIndex++;
-                found = true;
-                break;
             }
 
-            if (!found)
+            if (textIndex == text.Length)
             {
                 score = 0;
                 return false;
             }
+
+            consecutive = textIndex == previousMatch + 1 ? consecutive + 1 : 0;
+            score += 1
+                + (consecutive > 0 ? 5 + consecutive : 0)
+                + (textIndex == 0 ? 8 : IsWordBoundary(text[textIndex - 1]) ? 6 : 0);
+            indices.Add(textIndex);
+            previousMatch = textIndex++;
         }
 
         return indices.Count > 0;
@@ -302,71 +254,9 @@ internal sealed class TerminalHistoryCoordinator(int limit)
     /// the user entered, and can otherwise leak in through a shell's persisted
     /// history or a malformed shell-integration report.
     /// </summary>
-    internal static string SanitizeCommand(string command)
-    {
-        ArgumentNullException.ThrowIfNull(command);
+    internal static string SanitizeCommand(string command) => Osc133Pattern.Replace(command, string.Empty);
 
-        if (command.Length == 0)
-        {
-            return command;
-        }
-
-        var sanitized = new System.Text.StringBuilder(command.Length);
-        for (int index = 0; index < command.Length; index++)
-        {
-            if (TrySkipOsc133(command, index, out int nextIndex))
-            {
-                index = nextIndex - 1;
-                continue;
-            }
-
-            sanitized.Append(command[index]);
-        }
-
-        return sanitized.ToString();
-    }
-
-    private static bool TrySkipOsc133(string text, int start, out int nextIndex)
-    {
-        nextIndex = start;
-        int payloadStart;
-        if (text[start] == '\u001b' && start + 1 < text.Length && text[start + 1] == ']')
-        {
-            payloadStart = start + 2;
-        }
-        else if (text[start] == '\u009d')
-        {
-            payloadStart = start + 1;
-        }
-        else
-        {
-            return false;
-        }
-
-        int separator = text.IndexOf(';', payloadStart);
-        if (separator < 0 || !text.AsSpan(payloadStart, separator - payloadStart).SequenceEqual("133"))
-        {
-            return false;
-        }
-
-        for (int index = separator + 1; index < text.Length; index++)
-        {
-            if (text[index] == '\a' || text[index] == '\u009c')
-            {
-                nextIndex = index + 1;
-                return true;
-            }
-
-            if (text[index] == '\u001b' && index + 1 < text.Length && text[index + 1] == '\\')
-            {
-                nextIndex = index + 2;
-                return true;
-            }
-        }
-
-        // A truncated marker has no command text after it, so discard the
-        // remainder rather than exposing terminal control data in history.
-        nextIndex = text.Length;
-        return true;
-    }
+    // A truncated marker has no command text after it, so the rest is discarded with it.
+    private static readonly Regex Osc133Pattern = new(
+        @"(?:\x1b\]|\x9d)133;.*?(?:\x07|\x9c|\x1b\\|\z)", RegexOptions.Singleline | RegexOptions.CultureInvariant);
 }

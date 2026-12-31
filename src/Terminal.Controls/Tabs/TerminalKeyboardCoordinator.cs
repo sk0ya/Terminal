@@ -39,81 +39,51 @@ internal sealed class TerminalKeyboardCoordinator
             return Pass();
         }
 
-        TerminalKeyboardAction? clipboard = ResolveShortcut(request) is { } kind ? new(kind) : null;
-        if (clipboard is not null)
+        bool output = request.Source == TerminalKeyboardSource.Output;
+        if (ResolveShortcut(request) is { } shortcut)
         {
-            if (clipboard.Kind is TerminalKeyboardActionKind.ScrollPreviousCommand or
-                TerminalKeyboardActionKind.ScrollNextCommand &&
-                !request.HasPendingProxyText && !request.IsImeInput)
-            {
-                return clipboard with
-                {
-                    Text = request.ControlSequence ?? request.SpecialSequence,
-                    FlushProxyFirst = request.Source == TerminalKeyboardSource.Output
-                };
-            }
-
-            return clipboard;
+            // With no command to jump to, the key goes on to the application.
+            return shortcut is TerminalKeyboardActionKind.ScrollPreviousCommand or TerminalKeyboardActionKind.ScrollNextCommand &&
+                !request.HasPendingProxyText && !request.IsImeInput
+                    ? new(shortcut, request.ControlSequence ?? request.SpecialSequence, output)
+                    : new(shortcut);
         }
 
-        if (request.Source == TerminalKeyboardSource.Output &&
-            request.Modifiers.HasFlag(ModifierKeys.Shift) &&
-            !request.Modifiers.HasFlag(ModifierKeys.Control) &&
-            request.Key is Key.Up or Key.Down or
-                Key.Left or Key.Right)
+        if (output &&
+            (request.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control)) == ModifierKeys.Shift &&
+            request.Key is Key.Up or Key.Down or Key.Left or Key.Right)
         {
             return new(TerminalKeyboardActionKind.LocalSelection);
         }
 
-        if (request.Source == TerminalKeyboardSource.Proxy && request.Key == Key.Enter)
+        if (!output && request.HasPendingProxyText)
         {
-            if (request.HasPendingProxyText)
-            {
-                return new(TerminalKeyboardActionKind.QueueProxyFlush);
-            }
-
-            return Send(request.EnterSequence);
+            return request.Key == Key.Enter ? new(TerminalKeyboardActionKind.QueueProxyFlush) : Pass();
         }
 
-        if (request.Source == TerminalKeyboardSource.Proxy && request.HasPendingProxyText)
+        if (request.IsImeInput && (output || request.Key != Key.Enter))
         {
             return Pass();
         }
 
-        if (request.IsImeInput)
-        {
-            return Pass();
-        }
-
-        if (request.Source == TerminalKeyboardSource.Output && request.Key == Key.Enter)
+        if (request.Key == Key.Enter)
         {
             return request.EnterSequence is null
-                ? Pass(flush: true)
-                : Send(request.EnterSequence);
+                ? Pass(flush: output)
+                : new(TerminalKeyboardActionKind.SendText, request.EnterSequence);
         }
 
-        bool flush = request.Source == TerminalKeyboardSource.Output;
-        if (request.ControlSequence is not null)
+        if (request.ControlSequence is not null && request.Key == Key.C && request.TerminalModifiers == ModifierKeys.Control)
         {
-            return request.Key == Key.C &&
-                request.TerminalModifiers == ModifierKeys.Control
-                ? new(TerminalKeyboardActionKind.Interrupt, FlushProxyFirst: flush)
-                : new(TerminalKeyboardActionKind.SendText, request.ControlSequence, flush);
+            return new(TerminalKeyboardActionKind.Interrupt, FlushProxyFirst: output);
         }
 
-        string? keypad = request.SupportsTerminalInput &&
-            request.ApplicationKeypadEnabled &&
-            request.Modifiers == ModifierKeys.None
+        string? keypad = request.SupportsTerminalInput && request.ApplicationKeypadEnabled && request.Modifiers == ModifierKeys.None
             ? ResolveKeypad(request.Key)
             : null;
-        if (keypad is not null)
-        {
-            return new(TerminalKeyboardActionKind.SendText, keypad, flush);
-        }
-
-        return request.SpecialSequence is null
-            ? Pass(flush)
-            : new(TerminalKeyboardActionKind.SendText, request.SpecialSequence, flush);
+        return (request.ControlSequence ?? keypad ?? request.SpecialSequence) is { } text
+            ? new(TerminalKeyboardActionKind.SendText, text, output)
+            : Pass(output);
     }
 
     private static TerminalKeyboardActionKind? ResolveShortcut(TerminalKeyboardRequest request)
@@ -143,10 +113,6 @@ internal sealed class TerminalKeyboardCoordinator
 
     private static TerminalKeyboardAction Pass(bool flush = false) =>
         new(TerminalKeyboardActionKind.PassThrough, FlushProxyFirst: flush);
-
-    private static TerminalKeyboardAction Send(string? text) => text is null
-        ? Pass()
-        : new(TerminalKeyboardActionKind.SendText, text);
 
     internal static string? ResolveKeypad(Key key) => key switch
     {

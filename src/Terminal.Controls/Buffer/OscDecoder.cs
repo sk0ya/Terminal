@@ -52,10 +52,14 @@ internal static class OscDecoder
 {
     public static OscCommand Decode(string payload)
     {
-        int separatorIndex = payload.IndexOf(';');
-        return separatorIndex >= 0
-            ? new OscCommand(payload[..separatorIndex], payload[(separatorIndex + 1)..])
-            : new OscCommand(payload, string.Empty);
+        (string command, string value) = Split(payload, ';');
+        return new OscCommand(command, value);
+    }
+
+    private static (string Head, string Tail) Split(string text, char separator)
+    {
+        int index = text.IndexOf(separator);
+        return index < 0 ? (text, string.Empty) : (text[..index], text[(index + 1)..]);
     }
 
     public static bool TryDecodeTaskbarProgress(string value, out OscTaskbarProgress progress)
@@ -67,35 +71,23 @@ internal static class OscDecoder
             return false;
         }
 
-        int percentage = 0;
-        if (parts.Length >= 3 && int.TryParse(parts[2], out int rawProgress))
-        {
-            percentage = Math.Clamp(rawProgress, 0, 100);
-        }
-
+        int percentage = parts.Length >= 3 && int.TryParse(parts[2], out int raw) ? Math.Clamp(raw, 0, 100) : 0;
         progress = new OscTaskbarProgress(state, percentage);
         return true;
     }
 
     public static OscClipboardPayload DecodeClipboard(string value)
     {
-        int separatorIndex = value.IndexOf(';');
-        if (separatorIndex < 0)
+        if (!value.Contains(';'))
         {
             return default;
         }
 
-        string selectionTargets = value[..separatorIndex];
-        string payload = value[(separatorIndex + 1)..];
-        string normalizedTargets = string.IsNullOrEmpty(selectionTargets) ? "c" : selectionTargets;
+        (string targets, string payload) = Split(value, ';');
+        string normalizedTargets = targets.Length == 0 ? "c" : targets;
         if (payload == "?")
         {
             return new OscClipboardPayload(OscClipboardKind.Query, normalizedTargets);
-        }
-
-        if (payload.Length == 0)
-        {
-            return new OscClipboardPayload(OscClipboardKind.Set, normalizedTargets, string.Empty);
         }
 
         try
@@ -212,9 +204,7 @@ internal static class OscDecoder
 
     public static OscShellPayload DecodeShellIntegration(string value)
     {
-        int separatorIndex = value.IndexOf(';');
-        string type = separatorIndex >= 0 ? value[..separatorIndex] : value;
-        string parameters = separatorIndex >= 0 ? value[(separatorIndex + 1)..] : string.Empty;
+        (string type, string parameters) = Split(value, ';');
 
         if (type == "E")
         {
@@ -250,47 +240,34 @@ internal static class OscDecoder
             return default;
         }
 
-        int? exitCode = null;
-        if (zoneType == ShellCommandZoneType.CommandDone)
-        {
-            int separator = parameters.IndexOf(';');
-            string exitCodeText = separator >= 0 ? parameters[..separator] : parameters;
-            if (int.TryParse(exitCodeText, out int parsedExitCode))
-            {
-                exitCode = parsedExitCode;
-            }
-        }
-
-        return new OscShellPayload(
-            OscShellPayloadKind.Zone,
-            ZoneType: zoneType,
-            ExitCode: exitCode);
+        bool hasExitCode = int.TryParse(Split(parameters, ';').Head, out int exitCode) && type == "D";
+        return new OscShellPayload(OscShellPayloadKind.Zone, ZoneType: zoneType, ExitCode: hasExitCode ? exitCode : null);
     }
 
     public static bool TryParseColor(string spec, out Color color)
     {
-        color = default;
+        string[] components = [];
+        int digits = spec.Length - 1;
         if (spec.StartsWith("rgb:", StringComparison.OrdinalIgnoreCase))
         {
-            string[] components = spec[4..].Split('/');
-            if (components.Length != 3 ||
-                !TryParseHexColorComponent(components[0], out byte red) ||
-                !TryParseHexColorComponent(components[1], out byte green) ||
-                !TryParseHexColorComponent(components[2], out byte blue))
-            {
-                return false;
-            }
+            components = spec[4..].Split('/');
+        }
+        else if (spec.StartsWith('#') && digits is (3 or 6 or 9 or 12))
+        {
+            int length = digits / 3;
+            components = [spec.Substring(1, length), spec.Substring(1 + length, length), spec.Substring(1 + (length * 2), length)];
+        }
 
+        if (components.Length == 3 &&
+            TryParseHexColorComponent(components[0], out byte red) &&
+            TryParseHexColorComponent(components[1], out byte green) &&
+            TryParseHexColorComponent(components[2], out byte blue))
+        {
             color = Color.FromRgb(red, green, blue);
             return true;
         }
 
-        if (spec.StartsWith('#') && TryParseHashColor(spec, out Color hashColor))
-        {
-            color = hashColor;
-            return true;
-        }
-
+        color = default;
         return false;
     }
 
@@ -350,27 +327,6 @@ internal static class OscDecoder
 
         uint max = (1u << (hex.Length * 4)) - 1;
         value = (byte)Math.Round(raw * 255d / max);
-        return true;
-    }
-
-    private static bool TryParseHashColor(string spec, out Color color)
-    {
-        color = default;
-        int digits = spec.Length - 1;
-        if (digits is not (3 or 6 or 9 or 12))
-        {
-            return false;
-        }
-
-        int componentDigits = digits / 3;
-        if (!TryParseHexColorComponent(spec.Substring(1, componentDigits), out byte red) ||
-            !TryParseHexColorComponent(spec.Substring(1 + componentDigits, componentDigits), out byte green) ||
-            !TryParseHexColorComponent(spec.Substring(1 + componentDigits * 2, componentDigits), out byte blue))
-        {
-            return false;
-        }
-
-        color = Color.FromRgb(red, green, blue);
         return true;
     }
 

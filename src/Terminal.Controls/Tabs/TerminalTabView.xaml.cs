@@ -217,7 +217,7 @@ public partial class TerminalTabView : UserControl
                 SendInterrupt,
                 startLine => _terminalBuffer.GetPlainTextForAbsoluteLineRange(startLine, int.MaxValue),
                 action => _ = Dispatcher.BeginInvoke(action)),
-            new TerminalAgentTimeoutScheduler(),
+            static (delay, callback) => new Timer(_ => callback(), null, delay, Timeout.InfiniteTimeSpan),
             AgentCommandTimeout);
 
         InitializeComponent();
@@ -859,7 +859,7 @@ public partial class TerminalTabView : UserControl
             }
 
             WorkingDirectory = workingDirectory;
-            TerminalSessionStartResult result = await _sessionOrchestrator.StartAsync(
+            bool started = await _sessionOrchestrator.StartAsync(
                 () =>
                 {
                     _viewportState.SetSessionSize(_viewportState.Columns, _viewportState.Rows);
@@ -868,7 +868,7 @@ public partial class TerminalTabView : UserControl
                 WireSessionEvents,
                 UnwireSessionEvents,
                 ResetViewForSessionStart);
-            if (!result.Started)
+            if (!started)
             {
                 UpdateWindowTitle();
                 return;

@@ -23,7 +23,6 @@ internal sealed class VtParser(
     /// </summary>
     internal const string ReplayOscCommand = "7770";
 
-    private readonly Action<string> _apc = apc ?? new Action<string>(_ => { });
     internal const int MaxControlStringLength = 64 * 1024;
     // Inline image payloads (sixel DCS and kitty graphics APC) are routinely larger than any other
     // control string. Only those two states get the raised budget, so an unterminated OSC - a
@@ -46,6 +45,12 @@ internal sealed class VtParser(
 
     public void Process(char ch)
     {
+        if (ch is ('\u0018' or '\u001a') && _state >= State.Csi)
+        {
+            Abort();
+            return;
+        }
+
         switch (_state)
         {
             case State.Normal:
@@ -53,15 +58,6 @@ internal sealed class VtParser(
                 break;
             case State.Escape:
                 ProcessEscape(ch);
-                break;
-            case State.Csi:
-                ProcessCsi(ch);
-                break;
-            case State.Osc:
-                ProcessOsc(ch);
-                break;
-            case State.OscEscape:
-                ProcessOscEscape(ch);
                 break;
             case State.Charset:
                 charset(_charsetTarget, ch);
@@ -71,32 +67,43 @@ internal sealed class VtParser(
                 decLineSize(ch);
                 _state = State.Normal;
                 break;
-            case State.DcsEntry:
-                ProcessDcsEntry(ch);
-                break;
-            case State.DcsParam:
-                ProcessDcsParam(ch);
-                break;
-            case State.DcsIntermediate:
-                ProcessDcsIntermediate(ch);
-                break;
-            case State.DcsPassthrough:
-                ProcessDcsPassthrough(ch);
-                break;
-            case State.DcsPassthroughEscape:
-                ProcessDcsPassthroughEscape(ch);
-                break;
             case State.ControlString:
                 ProcessControlString(ch);
                 break;
             case State.ControlStringEscape:
-                ProcessControlStringEscape(ch);
+                // PM and SOS are unsupported, so their content must remain opaque even when an ESC is
+                // not followed by the ST terminator. APC has a separate image-aware state.
+                _state = ch == '\\' ? State.Normal : State.ControlString;
+                if (_state == State.ControlString)
+                {
+                    ProcessControlString(ch);
+                }
+
+                break;
+            case State.Csi:
+                ProcessCsi(ch);
+                break;
+            case State.Osc:
+                ProcessOsc(ch);
+                break;
+            case State.OscEscape when ch == '\\':
+                Finish(osc);
+                break;
+            case State.OscEscape:
+                _state = State.Escape;
+                ProcessEscape(ch);
+                break;
+            case State.Dcs or State.DcsIntermediate or State.DcsPassthrough:
+                ProcessDcs(ch);
+                break;
+            case State.DcsEscape:
+                ProcessPayloadEscape(ch, dcs, State.DcsPassthrough);
                 break;
             case State.Apc:
-                ProcessApc(ch, _apc);
+                ProcessPayload(ch, apc, State.ApcEscape);
                 break;
             case State.ApcEscape:
-                ProcessApcEscape(ch, _apc);
+                ProcessPayloadEscape(ch, apc, State.Apc);
                 break;
         }
     }
@@ -115,7 +122,7 @@ internal sealed class VtParser(
                 Begin(State.Osc);
                 return;
             case '\u0090':
-                Begin(State.DcsEntry);
+                Begin(State.Dcs);
                 return;
             // SOS (0x98) and PM (0x9e) stay opaque; only APC (0x9f) carries kitty graphics. This
             // must agree with the ESC-form dispatch below.
@@ -139,7 +146,7 @@ internal sealed class VtParser(
         switch (ch)
         {
             case 'P':
-                Begin(State.DcsEntry);
+                Begin(State.Dcs);
                 return;
             case '[':
                 Begin(State.Csi);
@@ -147,25 +154,18 @@ internal sealed class VtParser(
             case ']':
                 Begin(State.Osc);
                 return;
-            case '(':
-                BeginCharset(0);
-                return;
-            case ')':
-                BeginCharset(1);
-                return;
-            case '*':
-                BeginCharset(2);
-                return;
-            case '+':
-                BeginCharset(3);
+            case '(' or ')' or '*' or '+':
+                _charsetTarget = ch - '(';
+                _state = State.Charset;
                 return;
             case '#':
                 _state = State.DecLineSize;
                 return;
-            case '^':
-            case 'X':
+            case '^' or 'X':
+                Begin(State.ControlString);
+                return;
             case '_':
-                Begin(ch == '_' ? State.Apc : State.ControlString);
+                Begin(State.Apc);
                 return;
             default:
                 escape(ch);
@@ -176,11 +176,6 @@ internal sealed class VtParser(
 
     private void ProcessCsi(char ch)
     {
-        if (TryCancel(ch))
-        {
-            return;
-        }
-
         if (ch == '\u001b')
         {
             _sequence.Clear();
@@ -190,8 +185,7 @@ internal sealed class VtParser(
 
         if (ch is >= '@' and <= '~')
         {
-            csi(ch, _sequence.ToString());
-            _state = State.Normal;
+            Finish(parameters => csi(ch, parameters));
             return;
         }
 
@@ -200,217 +194,88 @@ internal sealed class VtParser(
 
     private void ProcessOsc(char ch)
     {
-        if (TryCancel(ch))
+        if (ch == '\a')
         {
+            Finish(osc);
             return;
         }
 
-        if (ch is '\a' or '\u009c')
-        {
-            osc(_sequence.ToString());
-            _state = State.Normal;
-        }
-        else if (ch == '\u001b')
-        {
-            _state = State.OscEscape;
-        }
-        else if (TryAppendControlString(ch) && ch == ';')
-        {
-            RaiseLimitForImageOsc();
-        }
-    }
-
-    // OSC 1337;File= carries a base64 image, which legitimately runs past the ordinary control
-    // string budget. So does OSC 7770 — the replay bracket of a VT snapshot also carries the images
-    // that were on the screen (see AnsiTerminalBuffer.VtSnapshot). The command number is everything
-    // before the first ';', so the decision can be made as soon as that separator arrives - every
-    // other OSC keeps the 64 KB cap.
-    private void RaiseLimitForImageOsc()
-    {
-        if (_controlStringLimit != MaxControlStringLength)
-        {
-            return;
-        }
-
-        if (SequenceIs("1337;") || SequenceIs(ReplayOscCommand + ";"))
+        ProcessPayload(ch, osc, State.OscEscape);
+        // OSC 1337;File= carries a base64 image, which legitimately runs past the ordinary control
+        // string budget. So does OSC 7770 — the replay bracket of a VT snapshot also carries the images
+        // that were on the screen (see AnsiTerminalBuffer.VtSnapshot). The command number is everything
+        // before the first ';', so the decision can be made as soon as that separator arrives - every
+        // other OSC keeps the 64 KB cap.
+        if (ch == ';' && (SequenceIs("1337;") || SequenceIs(ReplayOscCommand + ";")))
         {
             _controlStringLimit = MaxImageControlStringLength;
         }
     }
 
-    private bool SequenceIs(string prefix)
+    private bool SequenceIs(string text) => _sequence.Length == text.Length && _sequence.Equals(text);
+
+    // Parameters, then intermediates, then the final character; everything after that is the payload.
+    private void ProcessDcs(char ch)
     {
-        if (_sequence.Length != prefix.Length)
+        if (_state == State.DcsPassthrough || ch is '\u009c' or '\u001b')
         {
-            return false;
+            ProcessPayload(ch, dcs, State.DcsEscape);
+            return;
         }
 
-        for (int index = 0; index < prefix.Length; index++)
+        State? next = ch switch
         {
-            if (_sequence[index] != prefix[index])
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private void ProcessOscEscape(char ch)
-    {
-        if (TryCancel(ch))
+            >= '\x20' and <= '\x2f' => State.DcsIntermediate,
+            >= '\x30' and <= '\x3f' when _state == State.Dcs => State.Dcs,
+            >= '\x40' and <= '\x7e' => State.DcsPassthrough,
+            _ => null
+        };
+        if (next is not { } state || !TryAppend(ch))
         {
             return;
         }
 
+        _state = state;
+        // 'q' is sixel, which is the only DCS whose payload needs the raised budget.
+        if (state == State.DcsPassthrough && ch == 'q')
+        {
+            _controlStringLimit = MaxImageControlStringLength;
+        }
+    }
+
+    private void ProcessPayload(char ch, Action<string>? received, State escape)
+    {
+        switch (ch)
+        {
+            case '\u009c':
+                Finish(received);
+                break;
+            case '\u001b':
+                _state = escape;
+                break;
+            default:
+                TryAppend(ch);
+                break;
+        }
+    }
+
+    /// <summary>After an ESC inside a payload: the ST terminator, or part of the payload.</summary>
+    private void ProcessPayloadEscape(char ch, Action<string>? received, State resume)
+    {
         if (ch == '\\')
         {
-            osc(_sequence.ToString());
-            _state = State.Normal;
-            return;
+            Finish(received);
         }
-
-        _state = State.Escape;
-        ProcessEscape(ch);
-    }
-
-    private void ProcessDcsEntry(char ch)
-    {
-        if (TryCancel(ch))
+        else if (TryAppend('\u001b', ch))
         {
-            return;
-        }
-
-        if (TryFinishDcs(ch) || TryEnterDcsEscape(ch))
-        {
-            return;
-        }
-
-        if (ch is >= '\x20' and <= '\x2f')
-        {
-            if (!TryAppendControlString(ch))
-            {
-                return;
-            }
-
-            _state = State.DcsIntermediate;
-        }
-        else if (ch is >= '\x30' and <= '\x3f')
-        {
-            if (!TryAppendControlString(ch))
-            {
-                return;
-            }
-
-            _state = State.DcsParam;
-        }
-        else if (ch is >= '\x40' and <= '\x7e')
-        {
-            if (!TryAppendControlString(ch))
-            {
-                return;
-            }
-
-            EnterDcsPassthrough(ch);
+            _state = resume;
         }
     }
 
-    private void ProcessDcsParam(char ch)
+    private void Finish(Action<string>? received)
     {
-        if (TryCancel(ch))
-        {
-            return;
-        }
-
-        if (TryFinishDcs(ch) || TryEnterDcsEscape(ch))
-        {
-            return;
-        }
-
-        if (ch is >= '\x30' and <= '\x3f')
-        {
-            TryAppendControlString(ch);
-        }
-        else if (ch is >= '\x20' and <= '\x2f')
-        {
-            if (!TryAppendControlString(ch))
-            {
-                return;
-            }
-
-            _state = State.DcsIntermediate;
-        }
-        else if (ch is >= '\x40' and <= '\x7e')
-        {
-            if (!TryAppendControlString(ch))
-            {
-                return;
-            }
-
-            EnterDcsPassthrough(ch);
-        }
-    }
-
-    private void ProcessDcsIntermediate(char ch)
-    {
-        if (TryCancel(ch))
-        {
-            return;
-        }
-
-        if (TryFinishDcs(ch) || TryEnterDcsEscape(ch))
-        {
-            return;
-        }
-
-        if (ch is >= '\x20' and <= '\x2f')
-        {
-            TryAppendControlString(ch);
-        }
-        else if (ch is >= '\x40' and <= '\x7e')
-        {
-            if (!TryAppendControlString(ch))
-            {
-                return;
-            }
-
-            EnterDcsPassthrough(ch);
-        }
-    }
-
-    private void ProcessDcsPassthrough(char ch)
-    {
-        if (TryCancel(ch))
-        {
-            return;
-        }
-
-        if (TryFinishDcs(ch) || TryEnterDcsEscape(ch))
-        {
-            return;
-        }
-
-        TryAppendControlString(ch);
-    }
-
-    private void ProcessDcsPassthroughEscape(char ch)
-    {
-        if (TryCancel(ch))
-        {
-            return;
-        }
-
-        if (ch == '\\')
-        {
-            dcs(_sequence.ToString());
-            _state = State.Normal;
-            return;
-        }
-
-        if (TryAppendControlString('\u001b', ch))
-        {
-            _state = State.DcsPassthrough;
-        }
+        received?.Invoke(_sequence.ToString());
+        _state = State.Normal;
     }
 
     private void ProcessControlString(char ch)
@@ -425,114 +290,22 @@ internal sealed class VtParser(
         }
     }
 
-    private void ProcessControlStringEscape(char ch)
+    private bool TryAppend(params ReadOnlySpan<char> characters)
     {
-        if (ch == '\\')
+        if (_sequence.Length > _controlStringLimit - characters.Length)
         {
-            _state = State.Normal;
-            return;
-        }
-
-        // PM and SOS are unsupported, so their content must remain opaque even when an ESC is
-        // not followed by the ST terminator. APC has a separate image-aware state machine below.
-        _state = State.ControlString;
-        ProcessControlString(ch);
-    }
-
-    private void ProcessApc(char ch, Action<string> apc)
-    {
-        if (TryCancel(ch)) return;
-        if (ch == '\u009c')
-        {
-            apc(_sequence.ToString());
-            _state = State.Normal;
-        }
-        else if (ch == '\u001b')
-        {
-            _state = State.ApcEscape;
-        }
-        else
-        {
-            TryAppendControlString(ch);
-        }
-    }
-
-    private void ProcessApcEscape(char ch, Action<string> apc)
-    {
-        if (TryCancel(ch)) return;
-        if (ch == '\\')
-        {
-            apc(_sequence.ToString());
-            _state = State.Normal;
-            return;
-        }
-
-        if (TryAppendControlString('\u001b', ch)) _state = State.Apc;
-    }
-
-    private bool TryCancel(char ch)
-    {
-        if (ch is not ('\u0018' or '\u001a'))
-        {
+            Abort();
             return false;
         }
 
-        _sequence.Clear();
-        _state = State.Normal;
+        _sequence.Append(characters);
         return true;
     }
 
-    private bool TryAppendControlString(char ch)
-    {
-        if (_sequence.Length >= _controlStringLimit)
-        {
-            AbortControlString();
-            return false;
-        }
-
-        _sequence.Append(ch);
-        return true;
-    }
-
-    private bool TryAppendControlString(char first, char second)
-    {
-        if (_sequence.Length > _controlStringLimit - 2)
-        {
-            AbortControlString();
-            return false;
-        }
-
-        _sequence.Append(first).Append(second);
-        return true;
-    }
-
-    private void AbortControlString()
+    private void Abort()
     {
         _sequence.Clear();
         _state = State.Normal;
-    }
-
-    private bool TryFinishDcs(char ch)
-    {
-        if (ch != '\u009c')
-        {
-            return false;
-        }
-
-        dcs(_sequence.ToString());
-        _state = State.Normal;
-        return true;
-    }
-
-    private bool TryEnterDcsEscape(char ch)
-    {
-        if (ch != '\u001b')
-        {
-            return false;
-        }
-
-        _state = State.DcsPassthroughEscape;
-        return true;
     }
 
     private void Begin(State state)
@@ -542,36 +315,22 @@ internal sealed class VtParser(
         _controlStringLimit = state == State.Apc ? MaxImageControlStringLength : MaxControlStringLength;
     }
 
-    // The final character of the DCS introducer is already in the sequence buffer; 'q' is sixel,
-    // which is the only DCS whose payload needs the raised budget.
-    private void EnterDcsPassthrough(char final)
-    {
-        _state = State.DcsPassthrough;
-        _controlStringLimit = final == 'q' ? MaxImageControlStringLength : MaxControlStringLength;
-    }
-
-    private void BeginCharset(int target)
-    {
-        _charsetTarget = target;
-        _state = State.Charset;
-    }
-
     private enum State
     {
         Normal,
         Escape,
+        Charset,
+        DecLineSize,
+        ControlString,
+        ControlStringEscape,
+        // CAN and SUB cancel from here on.
         Csi,
         Osc,
         OscEscape,
-        Charset,
-        DecLineSize,
-        DcsEntry,
-        DcsParam,
+        Dcs,
         DcsIntermediate,
         DcsPassthrough,
-        DcsPassthroughEscape,
-        ControlString,
-        ControlStringEscape,
+        DcsEscape,
         Apc,
         ApcEscape
     }

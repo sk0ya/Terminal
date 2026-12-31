@@ -48,11 +48,11 @@ public sealed class TerminalFindNavigatorTests
         IReadOnlyList<TerminalMatch> matches = Matches((2, 4), (5, 0), (5, 10), (9, 2));
 
         // (5,0) 以降で最初は index 1。
-        Assert.Equal(1, TerminalFindNavigator.SeedIndex(matches, 5, 0, forward: true));
+        Assert.Equal(1, TerminalFindNavigator.SeedIndex(matches, 5, 0));
         // 同一行・列の途中（5,3）以降で最初は (5,10) の index 2。
-        Assert.Equal(2, TerminalFindNavigator.SeedIndex(matches, 5, 3, forward: true));
+        Assert.Equal(2, TerminalFindNavigator.SeedIndex(matches, 5, 3));
         // 先頭より前（0,0）なら index 0。
-        Assert.Equal(0, TerminalFindNavigator.SeedIndex(matches, 0, 0, forward: true));
+        Assert.Equal(0, TerminalFindNavigator.SeedIndex(matches, 0, 0));
     }
 
     [Fact]
@@ -60,24 +60,13 @@ public sealed class TerminalFindNavigatorTests
     {
         IReadOnlyList<TerminalMatch> matches = Matches((2, 4), (5, 0));
 
-        Assert.Equal(0, TerminalFindNavigator.SeedIndex(matches, 99, 0, forward: true));
-    }
-
-    [Fact]
-    public void SeedIndexBackwardPicksLastMatchAtOrBeforePosition()
-    {
-        IReadOnlyList<TerminalMatch> matches = Matches((2, 4), (5, 0), (5, 10), (9, 2));
-
-        Assert.Equal(2, TerminalFindNavigator.SeedIndex(matches, 5, 10, forward: false));
-        Assert.Equal(1, TerminalFindNavigator.SeedIndex(matches, 5, 5, forward: false));
-        // 先頭より前（0,0）なら末尾へラップ。
-        Assert.Equal(3, TerminalFindNavigator.SeedIndex(matches, 0, 0, forward: false));
+        Assert.Equal(0, TerminalFindNavigator.SeedIndex(matches, 99, 0));
     }
 
     [Fact]
     public void SeedIndexReturnsMinusOneWhenEmpty()
     {
-        Assert.Equal(-1, TerminalFindNavigator.SeedIndex(Matches(), 0, 0, forward: true));
+        Assert.Equal(-1, TerminalFindNavigator.SeedIndex(Matches(), 0, 0));
     }
 
     [Theory]

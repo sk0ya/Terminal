@@ -108,20 +108,12 @@ internal sealed class TerminalFoldMap
                 break;
             }
 
-            for (; next < fold.Start; next++)
-            {
-                result.Add(lines[next]);
-            }
-
+            result.AddRange(lines.AsSpan(next..fold.Start));
             result.Add(summary(fold));
             next = fold.End;
         }
 
-        for (; next < lines.Length; next++)
-        {
-            result.Add(lines[next]);
-        }
-
+        result.AddRange(lines.AsSpan(next..));
         return result.ToArray();
     }
 }
