@@ -93,11 +93,9 @@ internal static class TerminalTabTitleResolver
     private static bool LooksLikePath(string value) =>
         value.IndexOfAny(['\\', '/']) >= 0 || (value.Length >= 2 && char.IsLetter(value[0]) && value[1] == ':');
 
-    private static bool IsShellAdornment(string value)
-    {
-        return value.Equals("Administrator", StringComparison.OrdinalIgnoreCase) ||
+    private static bool IsShellAdornment(string value) =>
+        value.Equals("Administrator", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("Running as Administrator", StringComparison.OrdinalIgnoreCase);
-    }
 
     private static string BuildAppTitle(string? commandLine)
     {

@@ -35,24 +35,20 @@ public partial class TerminalTabView
     /// Completes any pending command as not-completed when the session goes away, so an
     /// in-flight <see cref="RunCommandAsync"/> caller does not wait for the full timeout.
     /// </summary>
-    private void AbortActiveAgentCommand()
-    {
+    private void AbortActiveAgentCommand() =>
         _agentCommands.Abort(startLine =>
-            _terminalBuffer.GetLogicalTextForAbsoluteLineRange(startLine, int.MaxValue));
-    }
+                                                       _terminalBuffer.GetLogicalTextForAbsoluteLineRange(startLine, int.MaxValue));
 
     /// <summary>
     /// Driven from the OSC 133 shell-zone handler to capture the output region (C..D) and
     /// exit code for the active shell-integration command. Rows soft-wrapped at the screen width
     /// come back joined, so a long diagnostic line is one line of output, not two.
     /// </summary>
-    private void OnAgentShellCommandZone(ShellCommandZoneEventArgs e)
-    {
+    private void OnAgentShellCommandZone(ShellCommandZoneEventArgs e) =>
         _agentCommands.OnShellZone(
             e,
             (startLine, endLine) =>
                 _terminalBuffer.GetLogicalTextForAbsoluteLineRange(startLine, endLine));
-    }
 
     /// <summary>
     /// Driven after each buffer flush to detect the sentinel BEGIN/END markers in the

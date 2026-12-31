@@ -2307,12 +2307,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // Feeds a single styled run to TextFormatter.FormatLine, followed by an end-of-paragraph marker.
     private sealed class SingleRunTextSource(string text, TextRunProperties properties) : TextSource
     {
-        public override TextRun GetTextRun(int textSourceCharacterIndex)
-        {
-            return textSourceCharacterIndex >= text.Length
+        public override TextRun GetTextRun(int textSourceCharacterIndex) =>
+            textSourceCharacterIndex >= text.Length
                 ? new TextEndOfParagraph(1)
                 : new TextCharacters(text, textSourceCharacterIndex, text.Length - textSourceCharacterIndex, properties);
-        }
 
         public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int textSourceCharacterIndexLimit)
             => new(0, new CultureSpecificCharacterBufferRange(

@@ -128,10 +128,7 @@ public static class ShellIntegration
     /// Returns the original command line when injection does not apply or the
     /// script cannot be written.
     /// </summary>
-    public static string PrepareLaunch(string commandLine)
-    {
-        return PrepareLaunch(commandLine, scriptDirectory: null);
-    }
+    public static string PrepareLaunch(string commandLine) => PrepareLaunch(commandLine, scriptDirectory: null);
 
     internal static string PrepareLaunch(string commandLine, string? scriptDirectory)
     {

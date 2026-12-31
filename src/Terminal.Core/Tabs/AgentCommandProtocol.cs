@@ -52,13 +52,11 @@ internal static class AgentCommandProtocol
         return AgentShellKind.Unknown;
     }
 
-    internal static string NewMarkerId()
-    {
+    internal static string NewMarkerId() =>
         // Short enough that the printed marker line does not wrap even on a narrow
         // terminal (which would split the token and defeat parsing), while 32 bits of
         // randomness make a collision with command output text negligible per session.
-        return Guid.NewGuid().ToString("N")[..8];
-    }
+        Guid.NewGuid().ToString("N")[..8];
 
     /// <summary>
     /// Builds a single line that prints a BEGIN marker, runs the command, then prints an

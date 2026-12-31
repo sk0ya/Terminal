@@ -254,10 +254,8 @@ internal sealed partial class AnsiTerminalBuffer
 
     private void AppendModes(StringBuilder output)
     {
-        void Private(int mode, bool enabled)
-        {
+        void Private(int mode, bool enabled) =>
             output.Append(CultureInfo.InvariantCulture, $"\u001b[?{mode}{(enabled ? 'h' : 'l')}");
-        }
 
         if (ApplicationCursorKeysEnabled) Private(1, true);
         if (ApplicationKeypadEnabled) output.Append("\u001b=");
@@ -414,10 +412,8 @@ internal sealed partial class AnsiTerminalBuffer
             _hyperlink = null;
         }
 
-        public void MoveCursor(int row, int column)
-        {
+        public void MoveCursor(int row, int column) =>
             Output.Append(CultureInfo.InvariantCulture, $"\u001b[{row + 1};{column + 1}H");
-        }
 
         public void WriteLine(TerminalLine line, bool previousWrapped, bool isLast)
         {

@@ -193,17 +193,13 @@ internal static class SixelDecoder
         public int Width { get; private set; }
         public int Height { get; private set; }
 
-        public void SetRasterSize(int width, int height)
-        {
+        public void SetRasterSize(int width, int height) =>
             Ensure(Math.Clamp(width, 1, MaxWidth), Math.Clamp(height, 1, MaxHeight));
-        }
 
-        public void SetColor(int index, int red, int green, int blue)
-        {
+        public void SetColor(int index, int red, int green, int blue) =>
             _colors[index] = 0xff000000u | ((uint)Math.Clamp(red, 0, 100) * 255 / 100 << 16) |
                 ((uint)Math.Clamp(green, 0, 100) * 255 / 100 << 8) |
                 ((uint)Math.Clamp(blue, 0, 100) * 255 / 100);
-        }
 
         public void SetHlsColor(int index, int hue, int lightness, int saturation)
         {

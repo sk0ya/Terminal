@@ -26,20 +26,13 @@ public static class TerminalFontCatalog
     private static readonly Lazy<IReadOnlyList<string>> AvailableFontFamilyNames = new(() =>
         BuildAvailableFontFamilyNames(Fonts.SystemFontFamilies.Select(fontFamily => fontFamily.Source)));
 
-    public static IReadOnlyList<string> CreateFontFamilyNames()
-    {
-        return AvailableFontFamilyNames.Value;
-    }
+    public static IReadOnlyList<string> CreateFontFamilyNames() => AvailableFontFamilyNames.Value;
 
-    public static string NormalizeFontFamilyName(string? fontFamilyName)
-    {
-        return NormalizeFontFamilyName(fontFamilyName, CreateFontFamilyNames());
-    }
+    public static string NormalizeFontFamilyName(string? fontFamilyName) =>
+        NormalizeFontFamilyName(fontFamilyName, CreateFontFamilyNames());
 
-    public static FontFamily CreateFontFamily(string? fontFamilyName)
-    {
-        return PinToWindowsFile(NormalizeFontFamilyName(fontFamilyName));
-    }
+    public static FontFamily CreateFontFamily(string? fontFamilyName) =>
+        PinToWindowsFile(NormalizeFontFamilyName(fontFamilyName));
 
     /// <summary>
     /// Looked up by name, Cascadia resolves to the copy inside the Windows Terminal package, whose
@@ -47,10 +40,8 @@ public static class TerminalFontCatalog
     /// Windows Terminal update deletes the file under a running terminal and every later draw throws
     /// FileNotFoundException. The copy in the Windows fonts folder stays put, so name that file.
     /// </summary>
-    private static FontFamily PinToWindowsFile(string fontFamilyName)
-    {
-        return new FontFamily(PinnedSource(fontFamilyName, Environment.GetFolderPath(Environment.SpecialFolder.Fonts)));
-    }
+    private static FontFamily PinToWindowsFile(string fontFamilyName) =>
+        new FontFamily(PinnedSource(fontFamilyName, Environment.GetFolderPath(Environment.SpecialFolder.Fonts)));
 
     internal static string PinnedSource(string fontFamilyName, string fontsFolder)
     {

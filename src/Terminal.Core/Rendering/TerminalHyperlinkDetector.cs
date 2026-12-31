@@ -64,12 +64,10 @@ internal static class TerminalHyperlinkDetector
         int textIndex,
         out string? target,
         out int matchStart,
-        out int matchLength)
-    {
+        out int matchLength) =>
         // A URL can also resemble a path. Preserve URL precedence independently of regex order.
-        return TryMatchAt(UrlPattern, text, textIndex, out target, out matchStart, out matchLength)
+        TryMatchAt(UrlPattern, text, textIndex, out target, out matchStart, out matchLength)
             || TryMatchAt(FilePathPattern, text, textIndex, out target, out matchStart, out matchLength);
-    }
 
     private static bool TryMatchAt(
         Regex pattern,

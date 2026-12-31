@@ -7,27 +7,21 @@ namespace Terminal.Input;
 
 internal static class TerminalInputEncoder
 {
-    public static string? EncodePrefixedControl(string text, ModifierKeys modifiers)
+    public static string? EncodePrefixedControl(string text, ModifierKeys modifiers) => modifiers switch
     {
-        return modifiers switch
-        {
-            ModifierKeys.None or ModifierKeys.Shift => text,
-            ModifierKeys.Alt or (ModifierKeys.Alt | ModifierKeys.Shift) => $"{text}",
-            _ => null
-        };
-    }
+        ModifierKeys.None or ModifierKeys.Shift => text,
+        ModifierKeys.Alt or (ModifierKeys.Alt | ModifierKeys.Shift) => $"{text}",
+        _ => null
+    };
 
-    public static string? EncodeTabKey(ModifierKeys modifiers)
+    public static string? EncodeTabKey(ModifierKeys modifiers) => modifiers switch
     {
-        return modifiers switch
-        {
-            ModifierKeys.None => "\t",
-            ModifierKeys.Shift => "[Z",
-            ModifierKeys.Alt => "\t",
-            ModifierKeys.Alt | ModifierKeys.Shift => $"[1;{GetCsiModifierParameter(modifiers)}Z",
-            _ => null
-        };
-    }
+        ModifierKeys.None => "\t",
+        ModifierKeys.Shift => "[Z",
+        ModifierKeys.Alt => "\t",
+        ModifierKeys.Alt | ModifierKeys.Shift => $"[1;{GetCsiModifierParameter(modifiers)}Z",
+        _ => null
+    };
 
     public static string EncodeCursorKey(char final, ModifierKeys modifiers, bool applicationCursorKeys)
     {
@@ -39,32 +33,26 @@ internal static class TerminalInputEncoder
         return $"[1;{GetCsiModifierParameter(modifiers)}{final}";
     }
 
-    public static string EncodeTildeKey(int code, ModifierKeys modifiers)
-    {
-        return modifiers == ModifierKeys.None
+    public static string EncodeTildeKey(int code, ModifierKeys modifiers) =>
+        modifiers == ModifierKeys.None
             ? $"[{code}~"
             : $"[{code};{GetCsiModifierParameter(modifiers)}~";
-    }
 
-    public static string EncodeModifyOtherKey(int keyCode, ModifierKeys modifiers)
-    {
-        return $"[27;{GetCsiModifierParameter(modifiers)};{keyCode}~";
-    }
+    public static string EncodeModifyOtherKey(int keyCode, ModifierKeys modifiers) =>
+        $"[27;{GetCsiModifierParameter(modifiers)};{keyCode}~";
 
     // The kitty protocol added Windows; the older sequences have no bit for it.
     public static int GetCsiModifierParameter(ModifierKeys modifiers) =>
         GetKittyModifierParameter(modifiers & ~ModifierKeys.Windows);
 
-    public static byte[] EncodeMouseSequence(TerminalMouseEncoding encoding, int code, int column, int row, bool sgrRelease)
+    public static byte[] EncodeMouseSequence(TerminalMouseEncoding encoding, int code, int column, int row, bool sgrRelease) =>
+        encoding switch
     {
-        return encoding switch
-        {
-            TerminalMouseEncoding.Sgr => Encoding.ASCII.GetBytes($"[<{code};{column};{row}{(sgrRelease ? 'm' : 'M')}"),
-            TerminalMouseEncoding.Urxvt => Encoding.ASCII.GetBytes($"[{code + 32};{column};{row}M"),
-            TerminalMouseEncoding.Utf8 => EncodeUtf8MouseSequenceBytes(code, column, row),
-            _ => EncodeLegacyMouseSequenceBytes(code, column, row)
-        };
-    }
+        TerminalMouseEncoding.Sgr => Encoding.ASCII.GetBytes($"[<{code};{column};{row}{(sgrRelease ? 'm' : 'M')}"),
+        TerminalMouseEncoding.Urxvt => Encoding.ASCII.GetBytes($"[{code + 32};{column};{row}M"),
+        TerminalMouseEncoding.Utf8 => EncodeUtf8MouseSequenceBytes(code, column, row),
+        _ => EncodeLegacyMouseSequenceBytes(code, column, row)
+    };
 
     private static byte[] EncodeLegacyMouseSequenceBytes(int code, int column, int row)
     {

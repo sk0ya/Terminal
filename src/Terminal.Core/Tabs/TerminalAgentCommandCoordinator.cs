@@ -39,10 +39,7 @@ internal sealed class TerminalAgentCommandCoordinator
         return execution;
     }
 
-    public void ResetSession()
-    {
-        ShellIntegrationObserved = false;
-    }
+    public void ResetSession() => ShellIntegrationObserved = false;
 
     public bool OnShellZone(ShellCommandZoneEventArgs e, Func<int, int, string> captureRange)
     {

@@ -55,10 +55,8 @@ internal sealed class TerminalViewportCoordinator(
         return true;
     }
 
-    public void UpdateFollowState(bool isAlternateScreenActive, double distanceFromBottom)
-    {
+    public void UpdateFollowState(bool isAlternateScreenActive, double distanceFromBottom) =>
         FollowOutput = isAlternateScreenActive || distanceFromBottom <= autoFollowThreshold;
-    }
 
     public void StopFollowing() => FollowOutput = false;
 

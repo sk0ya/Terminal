@@ -72,15 +72,10 @@ internal sealed class TerminalAgentCommandOrchestrator(
         }
     }
 
-    public void Cancel(TerminalAgentCommandExecution execution)
-    {
+    public void Cancel(TerminalAgentCommandExecution execution) =>
         coordinator.Cancel(execution, host.Interrupt, host.CaptureFrom);
-    }
 
-    public void Timeout(TerminalAgentCommandExecution execution)
-    {
-        coordinator.Timeout(execution, host.CaptureFrom);
-    }
+    public void Timeout(TerminalAgentCommandExecution execution) => coordinator.Timeout(execution, host.CaptureFrom);
 
     private static TerminalCommandResult Incomplete(string command) =>
         new(command, string.Empty, -1, false);

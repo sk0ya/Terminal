@@ -131,12 +131,10 @@ internal sealed class TerminalHistoryCoordinator(int limit)
         return SelectedIndex;
     }
 
-    public void SelectIndex(int index)
-    {
+    public void SelectIndex(int index) =>
         SelectedIndex = Results.Count == 0 || index < 0
             ? -1
             : Math.Clamp(index, 0, Results.Count - 1);
-    }
 
     public string? AcceptSelection() =>
         SelectedIndex >= 0 && SelectedIndex < Results.Count

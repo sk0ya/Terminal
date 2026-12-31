@@ -271,10 +271,8 @@ internal static class OscDecoder
         return false;
     }
 
-    public static string FormatColor(Color color)
-    {
-        return $"rgb:{color.R:x2}{color.R:x2}/{color.G:x2}{color.G:x2}/{color.B:x2}{color.B:x2}";
-    }
+    public static string FormatColor(Color color) =>
+        $"rgb:{color.R:x2}{color.R:x2}/{color.G:x2}{color.G:x2}/{color.B:x2}{color.B:x2}";
 
     public static string DecodeShellEscapes(string encoded)
     {

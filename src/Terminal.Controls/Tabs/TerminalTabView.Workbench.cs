@@ -50,15 +50,10 @@ public partial class TerminalTabView
         ApplyTerminalFontSize(fontSize); // 描き直しと桁数の見直しもここで
     }
 
-    public void SetFontLigaturesEnabled(bool enabled)
-    {
-        TerminalOutput.FontLigaturesEnabled = enabled;
-    }
+    public void SetFontLigaturesEnabled(bool enabled) => TerminalOutput.FontLigaturesEnabled = enabled;
 
-    private void FindTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
+    private void FindTextBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
         RunFindKey(e, TerminalFindCoordinator.ResolveKey(GetEffectiveKey(e), Keyboard.Modifiers));
-    }
 
     private void RunFindKey(KeyEventArgs e, TerminalFindKeyAction action)
     {
@@ -91,10 +86,7 @@ public partial class TerminalTabView
         }
     }
 
-    private void FindOptions_Changed(object sender, RoutedEventArgs e)
-    {
-        RefreshFind(reseek: true);
-    }
+    private void FindOptions_Changed(object sender, RoutedEventArgs e) => RefreshFind(reseek: true);
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -222,13 +214,11 @@ public partial class TerminalTabView
         Resources["HistoryPopupCountBrush"] = CreateFrozenBrush(Color.FromArgb(0x99, theme.Foreground.R, theme.Foreground.G, theme.Foreground.B));
     }
 
-    private static Color Blend(Color from, Color to, double amount)
-    {
-        return Color.FromRgb(
+    private static Color Blend(Color from, Color to, double amount) =>
+        Color.FromRgb(
             (byte)Math.Round(from.R + ((to.R - from.R) * amount)),
             (byte)Math.Round(from.G + ((to.G - from.G) * amount)),
             (byte)Math.Round(from.B + ((to.B - from.B) * amount)));
-    }
 
     /// <summary>Whether the find panel is open and has keyboard focus (its content lives in the popup's own tree).</summary>
     internal bool IsFindPanelFocused() =>
@@ -484,10 +474,7 @@ public partial class TerminalTabView
         HistoryResults.ScrollIntoView(HistoryResults.SelectedItem);
     }
 
-    private void HistoryResults_MouseDoubleClick(object sender, MouseButtonEventArgs e)
-    {
-        AcceptHistorySelection();
-    }
+    private void HistoryResults_MouseDoubleClick(object sender, MouseButtonEventArgs e) => AcceptHistorySelection();
 
     private void AcceptHistorySelection()
     {

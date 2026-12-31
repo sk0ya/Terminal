@@ -499,11 +499,8 @@ public partial class TerminalTabView : UserControl
     private bool IsCtrlOverHyperlink(MouseEventArgs e) =>
         (Keyboard.Modifiers & ModifierKeys.Control) != 0 && TerminalOutput.HasHyperlinkAt(e.GetPosition(TerminalOutput));
 
-    private static bool ShouldStartLocalMouseSelection(MouseButtonEventArgs e)
-    {
-        return e.ChangedButton == MouseButton.Left &&
+    private static bool ShouldStartLocalMouseSelection(MouseButtonEventArgs e) => e.ChangedButton == MouseButton.Left &&
             (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-    }
 
     // On the whole viewport, not just the text: the pinned command line and the scrollbar scroll the same way.
     private void TerminalViewport_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -520,10 +517,7 @@ public partial class TerminalTabView : UserControl
         e.Handled = true;
     }
 
-    private void TerminalOutput_LostMouseCapture(object sender, MouseEventArgs e)
-    {
-        _mouseState.CaptureLost();
-    }
+    private void TerminalOutput_LostMouseCapture(object sender, MouseEventArgs e) => _mouseState.CaptureLost();
 
     private void TerminalOutput_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
@@ -756,10 +750,7 @@ public partial class TerminalTabView : UserControl
         UpdateTerminalViewportSize(renderNow: true);
     }
 
-    private void UpdateTerminalSurfaceViewportFloor()
-    {
-        TerminalOutput.SetViewportFloor(ResolveTerminalScrollViewportSize(new Thickness(0)));
-    }
+    private void UpdateTerminalSurfaceViewportFloor() => TerminalOutput.SetViewportFloor(ResolveTerminalScrollViewportSize(new Thickness(0)));
 
     private void QueueTerminalViewportSizeUpdate()
     {
@@ -1155,10 +1146,7 @@ public partial class TerminalTabView : UserControl
 
     private double BottomOffset => Math.Max(0, TerminalOutput.ExtentHeight - TerminalOutput.ViewportHeight);
 
-    private void SendInterrupt()
-    {
-        _ = SendUserInput("\u0003");
-    }
+    private void SendInterrupt() => _ = SendUserInput("\u0003");
 
     private void PasteFromClipboard()
     {
@@ -1430,10 +1418,7 @@ public partial class TerminalTabView : UserControl
         _session is not null && _terminalBuffer.CursorVisible &&
         (!HasTerminalInputFocus() || !_terminalBuffer.CursorBlinkEnabled || _cursorBlinkVisible);
 
-    private bool HasTerminalInputFocus()
-    {
-        return TerminalInputProxy.IsKeyboardFocusWithin || TerminalOutput.IsKeyboardFocusWithin;
-    }
+    private bool HasTerminalInputFocus() => TerminalInputProxy.IsKeyboardFocusWithin || TerminalOutput.IsKeyboardFocusWithin;
 
     private void UpdateTerminalFocusState(bool focused)
     {
@@ -1730,10 +1715,7 @@ public partial class TerminalTabView : UserControl
         Key.Home, Key.End, Key.Insert, Key.Delete, Key.PageUp, Key.PageDown
     ];
 
-    private bool HasPendingProxyText()
-    {
-        return !string.IsNullOrEmpty(TerminalInputProxy.Text);
-    }
+    private bool HasPendingProxyText() => !string.IsNullOrEmpty(TerminalInputProxy.Text);
 
     private void QueueOverlayStateUpdate()
     {
@@ -1837,12 +1819,9 @@ public partial class TerminalTabView : UserControl
         QueueOverlayStateUpdate();
     }
 
-    private double GetDistanceFromBottom()
-    {
-        return Math.Max(
+    private double GetDistanceFromBottom() => Math.Max(
             0,
             TerminalOutput.ExtentHeight - TerminalOutput.VerticalOffset - TerminalOutput.ViewportHeight);
-    }
 
     /// <summary>The buffer line at the top of the view, and how far into it the view starts.</summary>
     private readonly record struct ReadingPosition(int BufferLine, double Within);
@@ -1907,12 +1886,9 @@ public partial class TerminalTabView : UserControl
         return targetOffset;
     }
 
-    private void UpdateFollowOutputState()
-    {
-        _viewportState.UpdateFollowState(
+    private void UpdateFollowOutputState() => _viewportState.UpdateFollowState(
             _terminalBuffer.IsAlternateScreenActive,
             GetDistanceFromBottom());
-    }
 
     private void ApplyAlternateScreenViewportMode(bool isAlternateScreenActive)
     {
@@ -2054,10 +2030,7 @@ public partial class TerminalTabView : UserControl
         RaiseTaskbarProgress(state, state is TaskbarProgressState.Indeterminate or TaskbarProgressState.None ? 0 : e.Progress);
     }
 
-    private void RaiseTaskbarProgress(TaskbarProgressState state, int progress)
-    {
-        TaskbarProgressChanged?.Invoke(this, new TaskbarProgressChangedEventArgs(state, progress));
-    }
+    private void RaiseTaskbarProgress(TaskbarProgressState state, int progress) => TaskbarProgressChanged?.Invoke(this, new TaskbarProgressChangedEventArgs(state, progress));
 
     private void TerminalBuffer_BellReceived(object? sender, EventArgs e)
     {
@@ -2363,16 +2336,13 @@ public partial class TerminalTabView : UserControl
             : action.TextPayload is not { } text || SendTerminalInput(text));
     }
 
-    private static TerminalMouseButton MapMouseButton(MouseButton button)
+    private static TerminalMouseButton MapMouseButton(MouseButton button) => button switch
     {
-        return button switch
-        {
-            MouseButton.Left => TerminalMouseButton.Left,
-            MouseButton.Middle => TerminalMouseButton.Middle,
-            MouseButton.Right => TerminalMouseButton.Right,
-            _ => TerminalMouseButton.Unsupported
-        };
-    }
+        MouseButton.Left => TerminalMouseButton.Left,
+        MouseButton.Middle => TerminalMouseButton.Middle,
+        MouseButton.Right => TerminalMouseButton.Right,
+        _ => TerminalMouseButton.Unsupported
+    };
 
     private static TerminalMouseButton ResolveCurrentMouseButton(MouseEventArgs e) =>
         e.LeftButton == MouseButtonState.Pressed ? TerminalMouseButton.Left
@@ -2430,10 +2400,7 @@ public partial class TerminalTabView : UserControl
             _terminalBuffer.ModifyOtherKeysLevel,
             _terminalBuffer.KittyKeyboardFlags);
 
-    private bool SupportsTerminalInput()
-    {
-        return _session?.Capabilities.SupportsTerminalInput ?? false;
-    }
+    private bool SupportsTerminalInput() => _session?.Capabilities.SupportsTerminalInput ?? false;
 
     /// <summary>Where the pointer is, in the unit the application asked to be told in: cells, or pixels (mode 1016). 1-based.</summary>
     private (int X, int Y) GetReportedMousePosition(Point position)
@@ -2491,10 +2458,7 @@ public partial class TerminalTabView : UserControl
 
     /// <summary>A scroll notification caused only by the view or the content changing size: the
     /// offset itself did not move, so it says nothing about where the reader wants to be.</summary>
-    internal static bool IsResizeOnlyScrollChange(double verticalChange, double viewportHeightChange, double extentHeightChange)
-    {
-        return verticalChange == 0 && (viewportHeightChange != 0 || extentHeightChange != 0);
-    }
+    internal static bool IsResizeOnlyScrollChange(double verticalChange, double viewportHeightChange, double extentHeightChange) => verticalChange == 0 && (viewportHeightChange != 0 || extentHeightChange != 0);
 
     internal static bool ShouldRefreshViewportSize(double viewportWidthChange, double viewportHeightChange)
     {
@@ -2516,14 +2480,11 @@ public partial class TerminalTabView : UserControl
                 ResolveTerminalScrollViewportSize(padding)));
     }
 
-    private Size ResolveTerminalScrollViewportSize(Thickness contentPadding)
-    {
-        return TerminalViewportSizing.ResolveScrollViewerViewportSize(
+    private Size ResolveTerminalScrollViewportSize(Thickness contentPadding) => TerminalViewportSizing.ResolveScrollViewerViewportSize(
             new Size(TerminalScrollHost.ViewportWidth, TerminalScrollHost.ViewportHeight),
             new Size(TerminalScrollHost.ActualWidth, TerminalScrollHost.ActualHeight),
             new Size(TerminalViewportHost.ActualWidth, TerminalViewportHost.ActualHeight),
             contentPadding);
-    }
 
     private void UpdateWindowTitle()
     {
@@ -2549,14 +2510,11 @@ public partial class TerminalTabView : UserControl
         return brush;
     }
 
-    private void SessionWatchdog_Tick(object? sender, EventArgs e)
-    {
-        _ = _sessionOrchestrator.RecoverStalledAsync(
+    private void SessionWatchdog_Tick(object? sender, EventArgs e) => _ = _sessionOrchestrator.RecoverStalledAsync(
             InitialOutputTimeout,
             IdleOutputTimeout,
             MaxAutoRecoveryAttempts,
             () => StartTerminalAsync(focusTerminal: true));
-    }
 
     private (short Columns, short Rows) CalculateTerminalSize()
     {

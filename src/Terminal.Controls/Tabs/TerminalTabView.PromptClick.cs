@@ -14,8 +14,7 @@ public partial class TerminalTabView
     private Point? _promptClickPoint;
 
     /// <summary>押した時点で、これがカーソルを動かすクリックになりうるかを覚える。</summary>
-    private void ArmPromptClick(MouseButtonEventArgs e)
-    {
+    private void ArmPromptClick(MouseButtonEventArgs e) =>
         // 端末へ焦点を移すためのクリックと、選択を外すためのクリックでは動かさない。
         _promptClickPoint = e.ChangedButton == MouseButton.Left &&
             e.ClickCount == 1 &&
@@ -25,7 +24,6 @@ public partial class TerminalTabView
             IsWaitingAtPrompt()
                 ? e.GetPosition(TerminalOutput)
                 : null;
-    }
 
     private void CompletePromptClick(MouseButtonEventArgs e)
     {

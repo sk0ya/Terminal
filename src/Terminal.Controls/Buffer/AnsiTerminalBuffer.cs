@@ -3168,14 +3168,12 @@ internal sealed partial class AnsiTerminalBuffer
     private int FindLastVisibleScreenRow(bool showCursor) =>
         Math.Max(FindLastContentRow(_screen), showCursor && CursorVisible ? _cursorRow : 0);
 
-    private int GetLastRenderedScreenRow(bool showCursor)
-    {
+    private int GetLastRenderedScreenRow(bool showCursor) =>
         // Once output has scrolled into the scrollback, render the active screen at full
         // height so a cleared screen (Ctrl+L / ESC[2J) pushes the scrollback above the
         // viewport instead of leaving stale history glued beneath the prompt. With an empty
         // scrollback (fresh session) keep trimming trailing blanks to avoid a large blank gap.
-        return IsAlternateScreenActive || _scrollback.Count > 0 ? _rows - 1 : FindLastVisibleScreenRow(showCursor);
-    }
+        IsAlternateScreenActive || _scrollback.Count > 0 ? _rows - 1 : FindLastVisibleScreenRow(showCursor);
 
     /// <summary>Index of the last non-blank line, ignoring the trailing blank rows; -1 when every line is blank.</summary>
     private static int FindLastContentRow(List<TerminalLine> lines) => lines.FindLastIndex(line => !IsLineBlank(line));
@@ -3199,9 +3197,8 @@ internal sealed partial class AnsiTerminalBuffer
         return true;
     }
 
-    private TerminalRenderLineSnapshot CreateLineSnapshot(TerminalLine line, int cursorColumn, bool showCursor)
-    {
-        return TerminalLineSnapshotBuilder.CreateSnapshot(
+    private TerminalRenderLineSnapshot CreateLineSnapshot(TerminalLine line, int cursorColumn, bool showCursor) =>
+        TerminalLineSnapshotBuilder.CreateSnapshot(
             line,
             cursorColumn,
             showCursor,
@@ -3210,7 +3207,6 @@ internal sealed partial class AnsiTerminalBuffer
             _defaultBackground,
             _cursorAccent,
             _resolvePlaceholder ??= ResolvePlaceholder);
-    }
 
     /// <summary>
     /// スクロールバックの行のスナップショット。文字の並び（<see cref="TerminalRenderLineSnapshot.Segments"/>）は

@@ -178,15 +178,9 @@ public sealed class ConPtySession : ITerminalSession
             initialOutputTimeout);
     }
 
-    public bool TryForceUnlock(uint exitCode = 1)
-    {
-        return !_disposed && _processLifetime?.TryTerminate(exitCode) == true;
-    }
+    public bool TryForceUnlock(uint exitCode = 1) => !_disposed && _processLifetime?.TryTerminate(exitCode) == true;
 
-    public void Dispose()
-    {
-        DisposeAsync().AsTask().GetAwaiter().GetResult();
-    }
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
     public async ValueTask DisposeAsync()
     {

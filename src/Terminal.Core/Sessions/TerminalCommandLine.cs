@@ -19,8 +19,7 @@ internal static class TerminalCommandLine
             throw new ArgumentException("Command line is required.", nameof(commandLine));
         }
 
-        int argumentCount;
-        IntPtr argv = CommandLineToArgvW(text, out argumentCount);
+        IntPtr argv = CommandLineToArgvW(text, out int argumentCount);
         if (argv == IntPtr.Zero)
         {
             throw new InvalidOperationException("Failed to parse command line.");

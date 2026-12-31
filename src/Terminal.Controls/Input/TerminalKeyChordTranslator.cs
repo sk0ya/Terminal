@@ -114,41 +114,38 @@ internal static class TerminalKeyChordTranslator
     internal static bool IsReservedWindowChord(Key key, ModifierKeys modifiers) =>
         key == Key.F4 && modifiers == ModifierKeys.Alt;
 
-    private static int? GetKittyFunctionalKeyCode(Key key)
+    private static int? GetKittyFunctionalKeyCode(Key key) => key switch
     {
-        return key switch
-        {
-            >= Key.A and <= Key.Z => 'a' + (key - Key.A),
-            >= Key.D0 and <= Key.D9 => '0' + (key - Key.D0),
-            >= Key.NumPad0 and <= Key.NumPad9 => '0' + (key - Key.NumPad0),
-            Key.Escape => 27,
-            Key.Enter => 13,
-            Key.Tab => 9,
-            Key.Back => 127,
-            Key.Space => 32,
-            Key.Up => 57352,
-            Key.Down => 57353,
-            Key.Right => 57354,
-            Key.Left => 57355,
-            Key.Insert => 57348,
-            Key.Delete => 57351,
-            Key.PageUp => 57349,
-            Key.PageDown => 57350,
-            Key.Home => 57360,
-            Key.End => 57361,
-            Key.F1 => 57364,
-            Key.F2 => 57365,
-            Key.F3 => 57366,
-            Key.F4 => 57367,
-            Key.F5 => 57368,
-            Key.F6 => 57369,
-            Key.F7 => 57370,
-            Key.F8 => 57371,
-            Key.F9 => 57372,
-            Key.F10 => 57373,
-            Key.F11 => 57374,
-            Key.F12 => 57375,
-            _ => null
-        };
-    }
+        >= Key.A and <= Key.Z => 'a' + (key - Key.A),
+        >= Key.D0 and <= Key.D9 => '0' + (key - Key.D0),
+        >= Key.NumPad0 and <= Key.NumPad9 => '0' + (key - Key.NumPad0),
+        Key.Escape => 27,
+        Key.Enter => 13,
+        Key.Tab => 9,
+        Key.Back => 127,
+        Key.Space => 32,
+        Key.Up => 57352,
+        Key.Down => 57353,
+        Key.Right => 57354,
+        Key.Left => 57355,
+        Key.Insert => 57348,
+        Key.Delete => 57351,
+        Key.PageUp => 57349,
+        Key.PageDown => 57350,
+        Key.Home => 57360,
+        Key.End => 57361,
+        Key.F1 => 57364,
+        Key.F2 => 57365,
+        Key.F3 => 57366,
+        Key.F4 => 57367,
+        Key.F5 => 57368,
+        Key.F6 => 57369,
+        Key.F7 => 57370,
+        Key.F8 => 57371,
+        Key.F9 => 57372,
+        Key.F10 => 57373,
+        Key.F11 => 57374,
+        Key.F12 => 57375,
+        _ => null
+    };
 }

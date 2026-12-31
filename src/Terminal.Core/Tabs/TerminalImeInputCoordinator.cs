@@ -17,10 +17,7 @@ internal sealed class TerminalImeInputCoordinator
     public bool ShouldUseProxyCaret =>
         HasPendingProxyText && ImeCompositionActive;
 
-    public void BeginOrUpdateComposition()
-    {
-        ImeCompositionActive = true;
-    }
+    public void BeginOrUpdateComposition() => ImeCompositionActive = true;
 
     public bool OnProxyTextChanged(bool hasPendingText)
     {
@@ -75,8 +72,5 @@ internal sealed class TerminalImeInputCoordinator
         IsResettingProxyText = true;
     }
 
-    public void EndReset()
-    {
-        IsResettingProxyText = false;
-    }
+    public void EndReset() => IsResettingProxyText = false;
 }

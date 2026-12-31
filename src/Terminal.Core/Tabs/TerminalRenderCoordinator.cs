@@ -65,10 +65,7 @@ internal sealed class TerminalRenderCoordinator
         return true;
     }
 
-    public void BeginDispatchedRender()
-    {
-        _renderScheduled = false;
-    }
+    public void BeginDispatchedRender() => _renderScheduled = false;
 
     public bool TryBeginRender()
     {
