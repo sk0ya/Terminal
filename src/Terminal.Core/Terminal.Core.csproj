@@ -20,9 +20,6 @@
       <_Parameter1>Terminal.Controls</_Parameter1>
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
-      <_Parameter1>Terminal.App</_Parameter1>
-    </AssemblyAttribute>
-    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Terminal.Tests</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>

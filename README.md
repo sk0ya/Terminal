@@ -1,18 +1,16 @@
 # Terminal
 
-Windows 向けの WPF ターミナルエミュレーター。ConPTY（Pseudo Console）を使って `cmd.exe`、`powershell`、`pwsh`、`vim` などの CLI / TUI アプリを動かせます。
+WPF アプリに埋め込むターミナルのコントロール（NuGet パッケージ `sk0ya.Terminal.Controls`）。ConPTY（Pseudo Console）を使って `cmd.exe`、`powershell`、`pwsh`、`vim` などの CLI / TUI アプリを動かせます。
 
 ## 特徴
 
 - **ConPTY ベース**: Win32 の疑似コンソール API により、ほぼすべての Windows コンソールアプリと互換
 - **VT/ANSI 対応**: CSI / OSC シーケンス、カーソル制御、256色、alternate screen、bracketed paste など
 - **カスタム描画**: `RichTextBox` / `FlowDocument` に依存しない `TerminalSurfaceControl` による高速な行単位描画
-- **タブ管理**: 複数セッションをタブで切り替え、プロファイルごとに起動コマンドを設定可能
 - **日本語 IME 対応**: composition window の位置同期と WPF input proxy による IME 入力
 - **マウス**: legacy / SGR マウストラッキング、DEC special graphics、OSC 52 クリップボード対応
 - **Unicode**: grapheme cluster、ZWJ emoji、variation selector、国旗ペアの基本処理
 - **テキスト検索 / 選択 / コピー**: surface 内で完結する範囲選択とクリップボードコピー
-- **設定 UI**: フォント、タブ位置、プロファイルを GUI で変更可能
 
 ## 動作要件
 
@@ -27,7 +25,6 @@ Windows 向けの WPF ターミナルエミュレーター。ConPTY（Pseudo Con
 ```powershell
 dotnet restore Terminal.sln
 dotnet build Terminal.sln
-dotnet run --project src/Terminal.App/Terminal.App.csproj
 ```
 
 テストの実行:
@@ -42,14 +39,12 @@ dotnet test Terminal.sln
 Terminal/
 ├── src/Terminal.Core/       # ConPTY session、設定、ログ、Unicode
 ├── src/Terminal.Controls/   # WPF terminal surface、buffer、tabs、input
-├── src/Terminal.App/        # 実行アプリとWindow code-behind
 └── tests/Terminal.Tests/    # 単体テストとConPTY smoke test
 ```
 
-プロジェクト参照は `Terminal.App` → `Terminal.Controls`、`Terminal.App` →
-`Terminal.Core`、`Terminal.Controls` → `Terminal.Core` の一方向です。CoreはWPFに依存せず、
-ControlsがWPF境界を所有します。内部公開はテスト用の`Terminal.Tests`に加え、依存方向に
-沿ったCore→Controls/AppおよびControls→Appだけに限定しています。
+プロジェクト参照は `Terminal.Controls` → `Terminal.Core` の一方向です。CoreはWPFに依存せず、
+ControlsがWPF境界を所有します。内部公開はテスト用の`Terminal.Tests`と、Core→Controlsだけに
+限定しています。
 
 `sk0ya.Terminal.Controls` NuGetパッケージには、同じバージョンの
 `Terminal.Controls.dll`と`Terminal.Core.dll`が同梱されます。Core単体のパッケージは

@@ -7,8 +7,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terminal.Core", "src\Termin
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terminal.Controls", "src\Terminal.Controls\Terminal.Controls.csproj", "{1A2B3C4D-0002-0000-0000-000000000002}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terminal.App", "src\Terminal.App\Terminal.App.csproj", "{1A2B3C4D-0003-0000-0000-000000000003}"
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Terminal.Tests", "tests\Terminal.Tests\Terminal.Tests.csproj", "{1A2B3C4D-0004-0000-0000-000000000004}"
 EndProject
 Global
@@ -25,10 +23,6 @@ Global
 		{1A2B3C4D-0002-0000-0000-000000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1A2B3C4D-0002-0000-0000-000000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1A2B3C4D-0002-0000-0000-000000000002}.Release|Any CPU.Build.0 = Release|Any CPU
-		{1A2B3C4D-0003-0000-0000-000000000003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{1A2B3C4D-0003-0000-0000-000000000003}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{1A2B3C4D-0003-0000-0000-000000000003}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{1A2B3C4D-0003-0000-0000-000000000003}.Release|Any CPU.Build.0 = Release|Any CPU
 		{1A2B3C4D-0004-0000-0000-000000000004}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{1A2B3C4D-0004-0000-0000-000000000004}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1A2B3C4D-0004-0000-0000-000000000004}.Release|Any CPU.ActiveCfg = Release|Any CPU
