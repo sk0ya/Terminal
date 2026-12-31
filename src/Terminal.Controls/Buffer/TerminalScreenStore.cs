@@ -58,14 +58,6 @@ internal sealed class TerminalScreenStore
         Screen = screen;
     }
 
-    public void ApplyReflow(List<TerminalLine> screen, IEnumerable<TerminalLine> scrollback)
-    {
-        Screen = screen;
-        Scrollback.Clear();
-        Scrollback.AddRange(scrollback);
-        NumberingGeneration++;
-    }
-
     /// <summary>Replaces the scrollback from <paramref name="firstRow"/> on with rewrapped rows and trims
     /// the head to the limit; the rows above stay as they are. Answers how many rows were trimmed.
     /// The numbering is rebuilt (see <see cref="NumberingGeneration"/>).</summary>

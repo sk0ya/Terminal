@@ -1,5 +1,3 @@
-using System.Windows;
-
 using Terminal.Tabs;
 
 namespace Terminal.Rendering;

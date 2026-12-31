@@ -89,27 +89,6 @@ internal static class TerminalInputEncoder
         return parameter;
     }
 
-    public static int GetMouseModifierBits(ModifierKeys modifiers)
-    {
-        int bits = 0;
-        if ((modifiers & ModifierKeys.Shift) != 0)
-        {
-            bits += 4;
-        }
-
-        if ((modifiers & ModifierKeys.Alt) != 0)
-        {
-            bits += 8;
-        }
-
-        if ((modifiers & ModifierKeys.Control) != 0)
-        {
-            bits += 16;
-        }
-
-        return bits;
-    }
-
     public static byte[] EncodeMouseSequence(TerminalMouseEncoding encoding, int code, int column, int row, bool sgrRelease)
     {
         return encoding switch

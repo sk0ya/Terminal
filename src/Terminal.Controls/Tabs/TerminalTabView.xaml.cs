@@ -1,8 +1,6 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -61,7 +59,6 @@ public partial class TerminalTabView : UserControl
     private System.Windows.Controls.Primitives.Popup? _toastPopup;
     private readonly TerminalOutputBatchCoordinator _outputBatch = new();
     private readonly TerminalRenderCoordinator _renderCoordinator = new();
-    private bool _isClosingWindow => _sessionOrchestrator.IsClosing;
     private bool _isRenderingTerminal => _renderCoordinator.IsRendering;
     private readonly TerminalViewportCoordinator _viewportState = new(AutoFollowThreshold);
     private bool _cursorBlinkVisible = true;
@@ -2304,7 +2301,6 @@ public partial class TerminalTabView : UserControl
     {
         ExitCopyMode();
         nextBuffer.PixelMetricsProvider = MeasurePixelMetrics;
-        nextBuffer.AmbiguousWidthIsWide = _terminalBuffer.AmbiguousWidthIsWide;
         nextBuffer.ApplyColorTheme(_colorTheme);
         _terminalBuffer.InputSequenceGenerated -= TerminalBuffer_InputSequenceGenerated;
         _terminalBuffer.ClipboardSetRequested -= TerminalBuffer_ClipboardSetRequested;

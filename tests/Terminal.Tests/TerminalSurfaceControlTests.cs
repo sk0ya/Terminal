@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -843,9 +843,8 @@ public sealed class TerminalSurfaceControlTests
         {
             int start = starts[index];
             int end = index + 1 < starts.Length ? starts[index + 1] : text.Length;
-            total += TerminalWidthCalculator.EstimateGraphemeWidth(
-                text.AsSpan(start, end - start),
-                ambiguousAsWide: false);
+            total += Terminal.Unicode.UnicodeWidth.GetGraphemeWidth(
+                text.AsSpan(start, end - start));
         }
 
         return total;

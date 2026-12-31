@@ -1,5 +1,4 @@
 using Microsoft.Win32.SafeHandles;
-using System.IO;
 using System.Text;
 
 namespace Terminal.Sessions;

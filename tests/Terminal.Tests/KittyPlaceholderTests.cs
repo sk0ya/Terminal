@@ -117,8 +117,8 @@ public sealed class KittyPlaceholderTests
     }
 
     [Fact]
-    public void PlaceholdersAreOneCellEvenWhenAmbiguousWidthIsWide() =>
-        Assert.Equal(1, TerminalWidthCalculator.EstimateGraphemeWidth(P + D0 + D1, ambiguousAsWide: true));
+    public void PlaceholdersAreOneCell() =>
+        Assert.Equal(1, Terminal.Unicode.UnicodeWidth.GetGraphemeWidth(P + D0 + D1));
 
     /// <summary>出力の切れ目が文字の途中に来ても化けない（拡大した画像の 1 マスが「��」になり行が 1 桁ずれていた）。</summary>
     [Theory]

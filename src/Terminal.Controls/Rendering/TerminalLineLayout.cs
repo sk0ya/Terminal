@@ -23,8 +23,7 @@ internal readonly record struct TerminalLineSegmentLayout(
 internal static class TerminalLineLayoutBuilder
 {
     public static TerminalLineLayout Create(
-        AnsiTerminalBuffer.TerminalRenderLineSnapshot line,
-        bool ambiguousAsWide)
+        AnsiTerminalBuffer.TerminalRenderLineSnapshot line)
     {
         var segments = ImmutableArray.CreateBuilder<TerminalLineSegmentLayout>(line.Segments.Length);
         var hyperlinkSegments = ImmutableArray.CreateBuilder<TerminalHyperlinkSegment>(line.Segments.Length);
@@ -41,8 +40,7 @@ internal static class TerminalLineLayoutBuilder
 
         TerminalTextCellMap textCellMap = TerminalTextCellMap.Create(
             line.Segments.Select(static segment => (segment.Text, segment.CellLength)),
-            line.CellLength,
-            ambiguousAsWide);
+            line.CellLength);
 
         return new TerminalLineLayout(
             textCellMap.Text,

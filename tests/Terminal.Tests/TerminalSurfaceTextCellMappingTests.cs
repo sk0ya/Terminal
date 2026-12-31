@@ -9,7 +9,7 @@ public sealed class TerminalSurfaceTextCellMappingTests
     [Fact]
     public void MixedUnicodeTextMapsUtf16IndicesToWholeCellSpans()
     {
-        TerminalTextCellMap map = TerminalTextCellMap.Create(MixedText, targetCellLength: 7, ambiguousAsWide: false);
+        TerminalTextCellMap map = TerminalTextCellMap.Create(MixedText, targetCellLength: 7);
 
         Assert.Equal(0, map.GetCellColumn(0, preferTrailingEdge: false));
         Assert.Equal(1, map.GetCellColumn(1, preferTrailingEdge: false));
@@ -36,7 +36,7 @@ public sealed class TerminalSurfaceTextCellMappingTests
     [InlineData(6.75, 7)]
     public void CellHitsReturnOnlyTextElementBoundaries(double cellColumn, int expectedTextIndex)
     {
-        TerminalTextCellMap map = TerminalTextCellMap.Create(MixedText, targetCellLength: 7, ambiguousAsWide: false);
+        TerminalTextCellMap map = TerminalTextCellMap.Create(MixedText, targetCellLength: 7);
 
         int textIndex = map.GetTextIndex(cellColumn);
 
@@ -45,23 +45,11 @@ public sealed class TerminalSurfaceTextCellMappingTests
     }
 
     [Fact]
-    public void AmbiguousWidthChangesTextIndexCellBoundary()
-    {
-        TerminalTextCellMap narrow = TerminalTextCellMap.Create("·X", targetCellLength: 2, ambiguousAsWide: false);
-        TerminalTextCellMap wide = TerminalTextCellMap.Create("·X", targetCellLength: 3, ambiguousAsWide: true);
-
-        Assert.Equal(1, narrow.GetCellColumn(1, preferTrailingEdge: false));
-        Assert.Equal(2, wide.GetCellColumn(1, preferTrailingEdge: false));
-        Assert.Equal(1, wide.GetTextIndex(1.75));
-    }
-
-    [Fact]
     public void SegmentCellLengthsRemainAuthoritativeWhenMapsAreCombined()
     {
         TerminalTextCellMap map = TerminalTextCellMap.Create(
             [("A", 2), ("B", 1)],
-            targetCellLength: 3,
-            ambiguousAsWide: false);
+            targetCellLength: 3);
 
         Assert.Equal(2, map.GetCellColumn(1, preferTrailingEdge: false));
         Assert.Equal(1, map.GetTextIndex(1.75));

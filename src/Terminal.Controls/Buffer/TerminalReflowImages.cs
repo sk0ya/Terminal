@@ -55,64 +55,6 @@ internal static class TerminalReflowImages
         images.RemoveRange(keep, images.Count - keep);
     }
 
-    /// <summary>
-    /// Appends <paramref name="line"/>'s images to <paramref name="images"/> for a reflow whose
-    /// logical offsets count graphemes rather than columns, converting each anchor column to the
-    /// number of non-continuation cells that precede it.
-    /// </summary>
-    public static void CollectByGrapheme(
-        TerminalLine line,
-        int lineStartOffset,
-        int length,
-        List<(int Offset, TerminalImage Image)> images)
-    {
-        if (!line.HasImages)
-        {
-            return;
-        }
-
-        foreach (TerminalImage image in line.Images)
-        {
-            int anchor = Math.Clamp(image.Column, 0, Math.Max(0, line.Cells.Length - 1));
-            int grapheme = 0;
-            for (int column = 0; column < anchor && column < length; column++)
-            {
-                if (!line.Cells[column].IsContinuation)
-                {
-                    grapheme++;
-                }
-            }
-
-            images.Add((lineStartOffset + grapheme, image));
-        }
-    }
-
-    /// <summary>
-    /// Moves every collected image anchored at <paramref name="offset"/> onto <paramref name="line"/>
-    /// at <paramref name="column"/>, for reflows whose offsets do not map one-to-one onto columns.
-    /// </summary>
-    public static void PlaceAt(
-        TerminalLine line,
-        List<(int Offset, TerminalImage Image)> images,
-        int offset,
-        int column,
-        int targetColumns)
-    {
-        int keep = 0;
-        for (int index = 0; index < images.Count; index++)
-        {
-            if (images[index].Offset == offset)
-            {
-                line.Images.Add(images[index].Image with { Column = ClampColumn(column, targetColumns) });
-                continue;
-            }
-
-            images[keep++] = images[index];
-        }
-
-        images.RemoveRange(keep, images.Count - keep);
-    }
-
     /// <summary>Drains whatever is left onto <paramref name="line"/> at a clamped column.</summary>
     public static void PlaceRemaining(
         TerminalLine line,

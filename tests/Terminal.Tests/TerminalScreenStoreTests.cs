@@ -106,13 +106,11 @@ public sealed class TerminalScreenStoreTests
     }
 
     [Fact]
-    public void ApplyReflowAndClearScrollbackMutateOwnedCollections()
+    public void ClearScrollbackEmptiesTheHistory()
     {
         var store = new TerminalScreenStore(rows: 2, columns: 4, scrollbackLimit: 10);
 
-        store.ApplyReflow([Line(4, "new")], [Line(4, "old")]);
-
-        Assert.Equal(["new"], store.Screen.Select(Text));
+        store.ReplaceScrollbackFrom(0, [Line(4, "old")]);
         Assert.Equal(["old"], store.Scrollback.Select(Text));
 
         store.ClearScrollback();

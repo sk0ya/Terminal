@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using Terminal.Unicode;
+using System.IO;
 using System.Globalization;
 using System.Text;
 using System.Windows;
@@ -42,7 +43,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // rather than with the full scrollback history.
     private readonly TerminalLineRenderCache<LineDrawable> _lines = new();
     private IReadOnlyList<TerminalSelectionLine> SelectionLines => new SelectionLineList(_lines);
-    private bool _ambiguousAsWide;
     private Typeface? _typeface;
     private Typeface? _italicTypeface;
     private GlyphTypeface? _primaryGlyphTypeface;
@@ -416,8 +416,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // The maximum cell length (for the horizontal scroll extent) comes straight from the
         // lightweight value snapshots, so no LineLayout has to be built here. Layouts are produced
         // on demand by the cache when OnRender / selection / search ask for a specific line.
-        _ambiguousAsWide = snapshot.AmbiguousWidthIsWide;
-        _maxCellLength = Math.Min(_lines.SetSnapshot(snapshot.Lines, snapshot.AmbiguousWidthIsWide), snapshot.MaxCellLength);
+        _maxCellLength = Math.Min(_lines.SetSnapshot(snapshot.Lines), snapshot.MaxCellLength);
 
         _imageLineIndices.Clear();
         for (int index = 0; index < snapshot.Lines.Length; index++)
@@ -518,8 +517,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         _compositionFlow = flow;
         InvalidateVisual();
     }
-
-    internal void ClearCompositionFlow() => SetCompositionFlow(null);
 
     public void ClearSelection()
     {
@@ -817,11 +814,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             padding.Top,
             HorizontalOffset,
             VerticalOffset);
-    }
-
-    public void ScrollToLineEnd()
-    {
-        SetVerticalOffset(Math.Max(0, ExtentHeight - ViewportHeight));
     }
 
     public void LineUp()
@@ -1839,7 +1831,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return;
         }
 
-        bool ambiguousAsWide = _ambiguousAsWide;
         bool italic = snapshot.Italic;
         bool bold = snapshot.Bold;
         bool ascii = TerminalTextCellMap.IsPrintableAscii(segText);
@@ -1860,7 +1851,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             int elemStart = starts[i];
             int elemEnd = i + 1 < starts.Length ? starts[i + 1] : segText.Length;
             ReadOnlySpan<char> elem = segText.AsSpan(elemStart, elemEnd - elemStart);
-            int cellSpan = ascii ? 1 : TerminalWidthCalculator.EstimateGraphemeWidth(elem, ambiguousAsWide);
+            int cellSpan = ascii ? 1 : UnicodeWidth.GetGraphemeWidth(elem);
             double advance = cellSpan * cellWidth;
 
             if (TryResolveGridGlyph(elem, primaryTypeface, italic, bold, fallback,

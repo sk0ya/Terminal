@@ -74,7 +74,7 @@ public sealed class TerminalHyperlinkDetectorTests
     public void ConvertsUtf16TargetSpanToWideAndCombiningCellSpan()
     {
         const string text = "界e\u0301 https://x.test";
-        TerminalTextCellMap map = TerminalTextCellMap.Create(text, targetCellLength: 18, ambiguousAsWide: false);
+        TerminalTextCellMap map = TerminalTextCellMap.Create(text, targetCellLength: 18);
 
         Assert.True(TerminalHyperlinkDetector.TryResolve(text, map, [], 7, out TerminalHyperlinkMatch match));
         Assert.Equal("https://x.test", match.Target);
@@ -86,7 +86,7 @@ public sealed class TerminalHyperlinkDetectorTests
     public void CombiningCodeUnitHitsExplicitSegmentCell()
     {
         const string text = "e\u0301X";
-        TerminalTextCellMap map = TerminalTextCellMap.Create(text, targetCellLength: 2, ambiguousAsWide: false);
+        TerminalTextCellMap map = TerminalTextCellMap.Create(text, targetCellLength: 2);
         TerminalHyperlinkSegment[] segments = [new(0, 1, "app://grapheme")];
 
         Assert.True(TerminalHyperlinkDetector.TryResolve(text, map, segments, 1, out TerminalHyperlinkMatch match));
@@ -115,7 +115,7 @@ public sealed class TerminalHyperlinkDetectorTests
         IReadOnlyList<TerminalHyperlinkSegment> segments,
         out TerminalHyperlinkMatch match)
     {
-        TerminalTextCellMap map = TerminalTextCellMap.Create(text, text.Length, ambiguousAsWide: false);
+        TerminalTextCellMap map = TerminalTextCellMap.Create(text, text.Length);
         return TerminalHyperlinkDetector.TryResolve(text, map, segments, textIndex, out match);
     }
 }

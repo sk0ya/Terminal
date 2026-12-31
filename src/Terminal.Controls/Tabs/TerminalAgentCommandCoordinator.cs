@@ -112,8 +112,16 @@ internal sealed class TerminalAgentCommandCoordinator
         return execution is not null && CompleteIncomplete(execution, captureFrom);
     }
 
-    public bool Abandon(TerminalAgentCommandExecution execution) =>
-        ReferenceEquals(_current, execution) && ClearCurrent(execution);
+    public bool Abandon(TerminalAgentCommandExecution execution)
+    {
+        if (!ReferenceEquals(_current, execution))
+        {
+            return false;
+        }
+
+        _current = null;
+        return true;
+    }
 
     private bool CompleteIncomplete(
         TerminalAgentCommandExecution execution,
@@ -136,11 +144,5 @@ internal sealed class TerminalAgentCommandCoordinator
 
         _current = null;
         return execution.Completion.TrySetResult(result);
-    }
-
-    private bool ClearCurrent(TerminalAgentCommandExecution execution)
-    {
-        _current = null;
-        return true;
     }
 }

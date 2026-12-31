@@ -29,7 +29,7 @@ public sealed class TerminalLineLayoutBuilderTests
             "界x", 3, Colors.Blue, italic: true, hyperlink: "file:///tmp/x");
         var snapshot = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(4, [first, empty, last]);
 
-        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot, ambiguousAsWide: false);
+        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot);
 
         Assert.Equal("A界x", layout.Text);
         Assert.Equal(4, layout.CellLength);
@@ -64,7 +64,7 @@ public sealed class TerminalLineLayoutBuilderTests
     {
         var snapshot = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(0, []);
 
-        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot, ambiguousAsWide: false);
+        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot);
 
         Assert.Empty(layout.Text);
         Assert.Empty(layout.Segments);
@@ -74,25 +74,12 @@ public sealed class TerminalLineLayoutBuilderTests
     }
 
     [Fact]
-    public void CreatePassesAmbiguousWidthPolicyToTextCellMapping()
-    {
-        var snapshot = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(
-            3, [Segment("·X", 3, Colors.White)]);
-
-        TerminalLineLayout narrow = TerminalLineLayoutBuilder.Create(snapshot, ambiguousAsWide: false);
-        TerminalLineLayout wide = TerminalLineLayoutBuilder.Create(snapshot, ambiguousAsWide: true);
-
-        Assert.Equal(1, narrow.TextCellMap.GetCellColumn(1, preferTrailingEdge: false));
-        Assert.Equal(2, wide.TextCellMap.GetCellColumn(1, preferTrailingEdge: false));
-    }
-
-    [Fact]
     public void CreateTreatsACombiningGraphemeAsOneMappedCell()
     {
         var snapshot = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(
             2, [Segment("e\u0301", 1, Colors.White), Segment("x", 1, Colors.White)]);
 
-        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot, ambiguousAsWide: false);
+        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot);
 
         Assert.Equal("e\u0301x", layout.Text);
         Assert.Equal(0, layout.TextCellMap.GetCellColumn(1, preferTrailingEdge: false));
@@ -110,7 +97,7 @@ public sealed class TerminalLineLayoutBuilderTests
         var snapshot = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(
             lineCellLength, [Segment("x", 3, Colors.White)]);
 
-        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot, ambiguousAsWide: false);
+        TerminalLineLayout layout = TerminalLineLayoutBuilder.Create(snapshot);
 
         Assert.Equal(lineCellLength, layout.CellLength);
         Assert.Equal(lineCellLength, layout.TextCellMap.CellLength);

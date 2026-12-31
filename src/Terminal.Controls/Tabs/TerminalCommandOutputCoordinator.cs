@@ -153,16 +153,11 @@ internal sealed class TerminalCommandOutputCoordinator
     }
 
     /// <summary>
-    /// Cuts the pending output. <paramref name="endExclusive"/> is the row the range stops before (the
+    /// Cuts the pending output as a range only. <paramref name="endExclusive"/> is the row the range stops before (the
     /// new prompt's row, or the next command's C row); <paramref name="nextCommandLine"/> is the next
     /// command when cutting at its C, so its echo can be trimmed. Null when nothing was pending or the
     /// buffer was renumbered (resize reflow, scrollback clear) since the start was marked.
     /// </summary>
-    public ShellCommandOutputEventArgs? Complete(
-        AnsiTerminalBuffer buffer, int endExclusive, string? nextCommandLine = null) =>
-        CompleteRange(buffer, endExclusive, nextCommandLine) is { } range ? Extract(buffer, range) : null;
-
-    /// <summary>Cuts the pending output as a range only; see <see cref="Complete"/>.</summary>
     public CommandOutputRange? CompleteRange(
         AnsiTerminalBuffer buffer, int endExclusive, string? nextCommandLine = null)
     {

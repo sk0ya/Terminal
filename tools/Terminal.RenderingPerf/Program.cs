@@ -34,18 +34,18 @@ var segment = new AnsiTerminalBuffer.TerminalRenderSegmentSnapshot(
 var line = new AnsiTerminalBuffer.TerminalRenderLineSnapshot(10, [segment]);
 var lines = Enumerable.Repeat(line, lineCount).ToArray();
 using var cache = new TerminalLineRenderCache<ProbeDrawable>();
-cache.SetSnapshot(lines, ambiguousAsWide: false);
+cache.SetSnapshot(lines);
 
 for (int i = 0; i < 20; i++)
 {
-    cache.SetSnapshot(lines, ambiguousAsWide: false);
+    cache.SetSnapshot(lines);
 }
 
 long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
 var stopwatch = Stopwatch.StartNew();
 for (int i = 0; i < iterations; i++)
 {
-    cache.SetSnapshot(lines, ambiguousAsWide: false);
+    cache.SetSnapshot(lines);
 }
 stopwatch.Stop();
 long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;

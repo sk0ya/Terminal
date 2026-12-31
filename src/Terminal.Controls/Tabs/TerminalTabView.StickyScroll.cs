@@ -12,9 +12,6 @@ public partial class TerminalTabView
 {
     private int? _stickyCommandLine;
 
-    /// <summary>The absolute line currently pinned by sticky scroll, or null when nothing is shown.</summary>
-    internal int? StickyCommandLine => _stickyCommandLine;
-
     private void UpdateStickyCommand()
     {
         int? line = ResolveStickyCommandLine();

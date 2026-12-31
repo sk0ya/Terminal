@@ -10,9 +10,6 @@ internal sealed class ConPtyProcessLauncher
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint CreateSuspended = 0x00000004;
     private const int StartfUseStdHandles = 0x00000100;
-    private const int ProcThreadAttributePseudoConsole = 0x00020016;
-    private const int JobObjectExtendedLimitInformation = 9;
-    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
     private readonly IConPtyProcessApi _api;
 

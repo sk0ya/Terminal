@@ -1,41 +1,40 @@
 using System.Text;
 
 using Terminal.Buffer;
+using Terminal.Unicode;
 
 namespace Terminal.Tests;
 
 public sealed class TerminalWidthCalculatorTests
 {
     [Theory]
-    [InlineData(0x0041, false, 1)] // A
-    [InlineData(0x754C, false, 2)] // 界
-    [InlineData(0x1F600, false, 2)] // 😀
-    [InlineData(0x0301, false, 0)] // combining acute accent
-    [InlineData(0x200D, false, 0)] // ZWJ
-    [InlineData(0x00B7, false, 1)] // ambiguous, narrow by default
-    [InlineData(0x00B7, true, 2)] // ambiguous, configured wide
-    public void ScalarWidthUsesTheSharedTerminalRule(int codePoint, bool ambiguousAsWide, int expected)
+    [InlineData(0x0041, 1)] // A
+    [InlineData(0x754C, 2)] // 界
+    [InlineData(0x1F600, 2)] // 😀
+    [InlineData(0x0301, 0)] // combining acute accent
+    [InlineData(0x200D, 0)] // ZWJ
+    [InlineData(0x00B7, 1)] // ambiguous, narrow by default
+    public void ScalarWidthUsesTheSharedTerminalRule(int codePoint, int expected)
     {
-        Assert.Equal(expected, TerminalWidthCalculator.GetWidth(new Rune(codePoint), ambiguousAsWide));
+        Assert.Equal(expected, UnicodeWidth.GetWidth(new Rune(codePoint)));
     }
 
     [Theory]
-    [InlineData("e\u0301", false, 1)]
-    [InlineData("👩‍💻", false, 2)]
-    [InlineData("🇯🇵", false, 2)]
-    [InlineData("1️⃣", false, 2)]
-    [InlineData("#️⃣", false, 2)]
-    [InlineData("♥️", false, 2)]
-    [InlineData("♥︎", false, 1)]
-    [InlineData("A\uFE0F", false, 1)]
-    [InlineData("·\uFE0F", false, 1)]
-    [InlineData("👨‍👩‍👧‍👦", false, 2)]
-    [InlineData("👍🏽", false, 2)]
-    [InlineData("·", false, 1)]
-    [InlineData("·", true, 2)]
-    public void GraphemeWidthUsesTheMaximumVisibleScalarWidth(string text, bool ambiguousAsWide, int expected)
+    [InlineData("e\u0301", 1)]
+    [InlineData("👩‍💻", 2)]
+    [InlineData("🇯🇵", 2)]
+    [InlineData("1️⃣", 2)]
+    [InlineData("#️⃣", 2)]
+    [InlineData("♥️", 2)]
+    [InlineData("♥︎", 1)]
+    [InlineData("A\uFE0F", 1)]
+    [InlineData("·\uFE0F", 1)]
+    [InlineData("👨‍👩‍👧‍👦", 2)]
+    [InlineData("👍🏽", 2)]
+    [InlineData("·", 1)]
+    public void GraphemeWidthUsesTheMaximumVisibleScalarWidth(string text, int expected)
     {
-        Assert.Equal(expected, TerminalWidthCalculator.EstimateGraphemeWidth(text.AsSpan(), ambiguousAsWide));
+        Assert.Equal(expected, UnicodeWidth.GetGraphemeWidth(text.AsSpan()));
     }
 
     [Theory]
@@ -86,44 +85,6 @@ public sealed class TerminalWidthCalculatorTests
 
         Assert.Equal(7, line.CellLength);
         Assert.Equal(line.CellLength, line.Segments.Sum(static segment => segment.CellLength));
-    }
-
-    [Fact]
-    public void AmbiguousWidthModeIsReflectedInNewSnapshots()
-    {
-        var buffer = new AnsiTerminalBuffer(32, 10)
-        {
-            AmbiguousWidthIsWide = true
-        };
-        buffer.Process("·X");
-
-        AnsiTerminalBuffer.TerminalRenderLineSnapshot line =
-            buffer.CreateRenderSnapshot(showCursor: false).Lines[0];
-
-        Assert.Equal(3, line.CellLength);
-        Assert.Equal(3, buffer.CursorColumn);
-    }
-
-    [Fact]
-    public void ChangingAmbiguousWidthReflowsExistingCellsAndCursor()
-    {
-        var buffer = new AnsiTerminalBuffer(32, 10);
-        buffer.Process("·X");
-
-        buffer.AmbiguousWidthIsWide = true;
-
-        AnsiTerminalBuffer.TerminalRenderLineSnapshot wide =
-            buffer.CreateRenderSnapshot(showCursor: false).Lines[0];
-        Assert.Equal(3, wide.CellLength);
-        Assert.Equal(3, buffer.CursorColumn);
-        Assert.Equal("·X", buffer.GetScreenLineText(0).TrimEnd());
-
-        buffer.AmbiguousWidthIsWide = false;
-
-        AnsiTerminalBuffer.TerminalRenderLineSnapshot narrow =
-            buffer.CreateRenderSnapshot(showCursor: false).Lines[0];
-        Assert.Equal(2, narrow.CellLength);
-        Assert.Equal(2, buffer.CursorColumn);
     }
 
     [Fact]

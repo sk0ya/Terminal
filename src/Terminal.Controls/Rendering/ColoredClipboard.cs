@@ -277,26 +277,4 @@ internal static class ColoredClipboardWriter
             }
         }
     }
-
-    /// <summary>選択のプレーンテキスト表現（行を CRLF で連結）を返す。</summary>
-    public static string BuildPlainText(StyledSelection selection)
-    {
-        ArgumentNullException.ThrowIfNull(selection);
-
-        var builder = new StringBuilder();
-        for (int lineIndex = 0; lineIndex < selection.Lines.Count; lineIndex++)
-        {
-            if (lineIndex > 0)
-            {
-                builder.Append("\r\n");
-            }
-
-            foreach (StyledRun run in selection.Lines[lineIndex])
-            {
-                builder.Append(run.Text);
-            }
-        }
-
-        return builder.ToString();
-    }
 }

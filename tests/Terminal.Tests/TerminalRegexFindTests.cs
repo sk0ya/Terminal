@@ -8,7 +8,7 @@ namespace Terminal.Tests;
 public sealed class TerminalRegexFindTests
 {
     private static IReadOnlyList<TerminalSelectionLine> Lines(params string[] texts) =>
-        texts.Select(text => new TerminalSelectionLine(text, TerminalTextCellMap.Create(text, text.Length, ambiguousAsWide: false))).ToList();
+        texts.Select(text => new TerminalSelectionLine(text, TerminalTextCellMap.Create(text, text.Length))).ToList();
 
     [Fact]
     public void RegexMatchesEveryOccurrencePerRowWithItsLength()

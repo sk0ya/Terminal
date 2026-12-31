@@ -127,5 +127,5 @@ public sealed class TerminalSelectionSearchModelTests
 
     private static TerminalSelectionLine CreateLine(string text, int cellLength) => new(
         text,
-        TerminalTextCellMap.Create(text, cellLength, ambiguousAsWide: false));
+        TerminalTextCellMap.Create(text, cellLength));
 }

@@ -49,8 +49,6 @@ internal sealed class FontFallbackResolver
         _fallbackGlyphTypefaces = [.. fallbacks];
     }
 
-    public void ClearCache() => _cache.Clear();
-
     public GlyphTypeface? Resolve(int codepoint)
     {
         if (_cache.TryGetValue(codepoint, out GlyphTypeface? cached))

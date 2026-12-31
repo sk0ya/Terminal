@@ -276,8 +276,4 @@ internal sealed class TerminalSelectionSearchModel
         : value >= int.MaxValue
             ? int.MaxValue
             : (int)value;
-
-    private static TerminalTextRange CreateRange(int lineIndex, int start, int length) => new(
-        new TerminalTextPosition(lineIndex, start),
-        new TerminalTextPosition(lineIndex, start + length));
 }

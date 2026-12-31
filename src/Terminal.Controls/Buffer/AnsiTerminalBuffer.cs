@@ -5,10 +5,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Terminal.Unicode;
 using Terminal.Settings;
-using Terminal.Rendering;
 
 using SimdVector = System.Numerics.Vector;
 
@@ -319,22 +317,6 @@ internal sealed partial class AnsiTerminalBuffer
     public bool AlternateScrollEnabled => _alternateScrollEnabled;
     public bool BracketedPasteEnabled => _bracketedPasteEnabled;
     public int ModifyOtherKeysLevel => _modifyOtherKeys;
-    private bool _ambiguousWidthIsWide;
-    public bool AmbiguousWidthIsWide
-    {
-        get => _ambiguousWidthIsWide;
-        set
-        {
-            if (_ambiguousWidthIsWide == value) return;
-            if (_scrollback.Count > 0 || _screen.Any(static line => !IsLineBlank(line)))
-            {
-                ReflowForAmbiguousWidthChange(value);
-            }
-
-            _ambiguousWidthIsWide = value;
-            InvalidateScreenRenderCache();
-        }
-    }
     public int CursorRow => _cursorRow;
     public int CursorColumn => Math.Clamp(_cursorColumn, 0, _columns - 1);
     internal bool WrapPendingForTests => _wrapPending;
@@ -598,87 +580,6 @@ internal sealed partial class AnsiTerminalBuffer
         _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
     }
 
-    private void ReflowForAmbiguousWidthChange(bool ambiguousAsWide)
-    {
-        bool cursorWrapPending = _wrapPending;
-        bool savedCursorWrapPending = _savedWrapPending;
-        bool hadScrollback = _primaryScreenBackup is null && _scrollback.Count > 0;
-        var source = new List<TerminalLine>(_scrollback.Count + _screen.Count);
-        int screenLineCount = _primaryScreenBackup is null
-            ? (hadScrollback ? _screen.Count : Math.Max(_cursorRow + 1, FindLastVisibleScreenRow(showCursor: false) + 1))
-            : _screen.Count;
-        if (_primaryScreenBackup is null)
-        {
-            source.AddRange(_scrollback);
-        }
-
-        source.AddRange(_screen.Take(screenLineCount));
-        int cursorSourceRow = (_primaryScreenBackup is null ? _scrollback.Count : 0) + _cursorRow;
-        int savedCursorSourceRow = (_primaryScreenBackup is null ? _scrollback.Count : 0) + _savedCursorRow;
-        List<TerminalLine> reflowed = TerminalWidthReflowCalculator.ReflowLines(
-            source,
-            _columns,
-            cursorSourceRow,
-            _cursorColumn,
-            cursorWrapPending,
-            out int cursorRow,
-            out int cursorColumn,
-            out bool mappedCursorWrapPending,
-            savedCursorSourceRow,
-            _savedCursorColumn,
-            savedCursorWrapPending,
-            out int savedCursorRow,
-            out int savedCursorColumn,
-            out bool mappedSavedCursorWrapPending,
-            ambiguousAsWide);
-
-        if (_primaryScreenBackup is null)
-        {
-            int screenStart = Math.Max(0, reflowed.Count - _rows);
-            int historyStart = Math.Max(0, screenStart - _screenStore.ScrollbackLimit);
-            var history = new List<TerminalLine>(screenStart - historyStart);
-            for (int row = historyStart; row < screenStart; row++)
-            {
-                history.Add(reflowed[row]);
-            }
-
-            var screen = CreateScreen(_rows, _columns, TerminalStyle.Default);
-            int copiedRows = reflowed.Count - screenStart;
-            int targetStart = hadScrollback ? _rows - copiedRows : 0;
-            for (int row = 0; row < copiedRows; row++)
-            {
-                screen[targetStart + row] = reflowed[screenStart + row];
-            }
-
-            _screenStore.ApplyReflow(screen, history);
-            _historyColumns = _columns;
-            _historyReflowPending = false;
-            _cursorRow = Math.Clamp(targetStart + cursorRow - screenStart, 0, _rows - 1);
-            _savedCursorRow = Math.Clamp(targetStart + savedCursorRow - screenStart, 0, _rows - 1);
-        }
-        else
-        {
-            var screen = CreateScreen(_rows, _columns, TerminalStyle.Default);
-            int copyRows = Math.Min(_rows, reflowed.Count);
-            for (int row = 0; row < copyRows; row++)
-            {
-                screen[row] = reflowed[row];
-            }
-
-            _screenStore.ReplaceScreen(screen);
-            _cursorRow = Math.Clamp(cursorRow, 0, _rows - 1);
-            _savedCursorRow = Math.Clamp(savedCursorRow, 0, _rows - 1);
-        }
-
-        _cursorColumn = Math.Clamp(cursorColumn, 0, _columns - 1);
-        _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, _columns - 1);
-        _wrapPending = cursorWrapPending && _autoWrapEnabled && mappedCursorWrapPending;
-        _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
-        RebuildScrollbackRenderCache();
-        ResetScreenRenderCache();
-    }
-
-
     private char? _heldHighSurrogate;
 
     public bool Process(string text)
@@ -894,7 +795,7 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         // 折り返し直しを待っている履歴の行は今の幅より長いことがある。その長さで横スクロールを出さない。
-        return new TerminalRenderSnapshot(_combinedRenderCache, _ambiguousWidthIsWide,
+        return new TerminalRenderSnapshot(_combinedRenderCache,
             _historyReflowPending ? _columns : int.MaxValue);
     }
 
@@ -1570,7 +1471,7 @@ internal sealed partial class AnsiTerminalBuffer
             _singleShift = -1;
         }
 
-        int width = TerminalWidthCalculator.GetWidth(mappedRune, _ambiguousWidthIsWide);
+        int width = UnicodeWidth.GetWidth(mappedRune);
         if (width <= 0)
         {
             AppendClusterExtension(mappedRune);
@@ -3992,7 +3893,6 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-
     private static bool[] CreateDefaultTabStops(int columns)
     {
         var tabStops = new bool[Math.Max(columns, 0)];
@@ -4424,9 +4324,7 @@ internal sealed partial class AnsiTerminalBuffer
 
         TerminalCell cell = targetLine.Cells[targetColumn];
         string clusterText = cell.Text + rune.ToString();
-        int clusterWidth = TerminalWidthCalculator.EstimateGraphemeWidth(
-            clusterText.AsSpan(),
-            _ambiguousWidthIsWide);
+        int clusterWidth = UnicodeWidth.GetGraphemeWidth(clusterText);
         int normalizedWidth = Math.Clamp(clusterWidth, 1, 2);
         targetLine.Cells[targetColumn] = cell with
         {
@@ -4526,9 +4424,7 @@ internal sealed partial class AnsiTerminalBuffer
         string clusterText = _pendingClusterText.Length == 1
             ? SingleCharText(_pendingClusterText[0])
             : _pendingClusterText.ToString();
-        int clusterWidth = TerminalWidthCalculator.EstimateGraphemeWidth(
-            clusterText.AsSpan(),
-            _ambiguousWidthIsWide);
+        int clusterWidth = UnicodeWidth.GetGraphemeWidth(clusterText);
         PutText(clusterText, clusterWidth);
         ClearPendingCluster();
     }
@@ -4577,9 +4473,7 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         string clusterText = cell.Text + rune.ToString();
-        int clusterWidth = TerminalWidthCalculator.EstimateGraphemeWidth(
-            clusterText.AsSpan(),
-            _ambiguousWidthIsWide);
+        int clusterWidth = UnicodeWidth.GetGraphemeWidth(clusterText);
         int normalizedWidth = Math.Clamp(Math.Max(cell.Width, clusterWidth), 1, 2);
         line.Cells[targetColumn] = cell with
         {
@@ -4975,10 +4869,6 @@ internal sealed partial class AnsiTerminalBuffer
 
     private Func<KittyPlaceholder.Position, TerminalImage?>? _resolvePlaceholder;
 
-
-
-
-
     internal static void AddUnderlineDecorations(TextDecorationCollection decorations, UnderlineStyle style, Color? underlineColor, Color? foreground)
     {
         Brush? brush = underlineColor.HasValue
@@ -5010,9 +4900,6 @@ internal sealed partial class AnsiTerminalBuffer
         if (dashStyle is not null) pen.DashStyle = dashStyle;
         decorations.Add(new TextDecoration(TextDecorationLocation.Underline, pen, 0, TextDecorationUnit.FontRecommended, TextDecorationUnit.FontRecommended));
     }
-
-
-
 
     private static void CopyPalette(IReadOnlyList<Color> source, Color[] destination)
     {
@@ -5101,7 +4988,6 @@ internal sealed partial class AnsiTerminalBuffer
         return rune.Value is >= 0x1F1E6 and <= 0x1F1FF;
     }
 
-
     private static int GetParameter(int?[] parameters, int index, int defaultValue)
     {
         if (index >= parameters.Length)
@@ -5135,7 +5021,6 @@ internal sealed partial class AnsiTerminalBuffer
 
     internal readonly record struct TerminalRenderSnapshot(
         TerminalRenderLineSnapshot[] Lines,
-        bool AmbiguousWidthIsWide = false,
         int MaxCellLength = int.MaxValue);
 
     /// <summary>行の文字の並びを作るときの既定の色。変わったら作り直す（同じ色の間は同じインスタンス）。</summary>
@@ -5245,5 +5130,4 @@ internal sealed partial class AnsiTerminalBuffer
         bool Overline,
         TerminalHyperlink? Hyperlink,
         bool Blink = false);
-
 }

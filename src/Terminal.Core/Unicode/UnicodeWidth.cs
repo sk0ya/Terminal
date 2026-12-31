@@ -5,7 +5,7 @@ namespace Terminal.Unicode;
 
 internal static class UnicodeWidth
 {
-    internal static int GetWidth(Rune rune, bool ambiguousAsWide = false)
+    internal static int GetWidth(Rune rune)
     {
         UnicodeCategory category = Rune.GetUnicodeCategory(rune);
         if (category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format)
@@ -24,12 +24,7 @@ internal static class UnicodeWidth
             return 1;
         }
 
-        if (UnicodeWidthData.IsWide(value) || UnicodeWidthData.IsEmojiPresentation(value))
-        {
-            return 2;
-        }
-
-        return ambiguousAsWide && UnicodeWidthData.IsAmbiguous(value) ? 2 : 1;
+        return UnicodeWidthData.IsWide(value) || UnicodeWidthData.IsEmojiPresentation(value) ? 2 : 1;
     }
 
     /// <summary>
@@ -41,7 +36,7 @@ internal static class UnicodeWidth
     /// buffer and renderer must use this same cluster-level rule or they will disagree about cursor
     /// movement and the position of every following cell.
     /// </remarks>
-    internal static int GetGraphemeWidth(ReadOnlySpan<char> text, bool ambiguousAsWide = false)
+    internal static int GetGraphemeWidth(ReadOnlySpan<char> text)
     {
         bool hasVisibleRune = false;
         bool hasEmojiPresentationSelector = false;
@@ -82,7 +77,7 @@ internal static class UnicodeWidth
                 UnicodeWidthData.IsEmojiPresentation(value) ||
                 UnicodeWidthData.IsEmojiVariationBase(value);
 
-            int width = GetWidth(rune, ambiguousAsWide);
+            int width = GetWidth(rune);
             if (width <= 0)
             {
                 continue;
@@ -91,7 +86,7 @@ internal static class UnicodeWidth
             hasVisibleRune = true;
             maxEastAsianWidth = Math.Max(
                 maxEastAsianWidth,
-                GetEastAsianWidthWithoutEmojiPresentation(rune, ambiguousAsWide));
+                UnicodeWidthData.IsWide(value) ? 2 : 1);
             maxWidth = Math.Max(maxWidth, width);
         }
 
@@ -119,22 +114,6 @@ internal static class UnicodeWidth
         }
 
         return maxWidth;
-    }
-
-    private static int GetEastAsianWidthWithoutEmojiPresentation(Rune rune, bool ambiguousAsWide)
-    {
-        if (rune.IsAscii)
-        {
-            return 1;
-        }
-
-        int value = rune.Value;
-        if (UnicodeWidthData.IsWide(value))
-        {
-            return 2;
-        }
-
-        return ambiguousAsWide && UnicodeWidthData.IsAmbiguous(value) ? 2 : 1;
     }
 
     private static bool IsZeroWidthModifier(int value) => value is

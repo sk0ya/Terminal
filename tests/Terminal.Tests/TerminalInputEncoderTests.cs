@@ -26,14 +26,6 @@ public sealed class TerminalInputEncoderTests
     }
 
     [Fact]
-    public void MouseModifierBitsMatchXtermEncoding()
-    {
-        ModifierKeys modifiers = ModifierKeys.Alt | ModifierKeys.Control;
-
-        Assert.Equal(24, TerminalInputEncoder.GetMouseModifierBits(modifiers));
-    }
-
-    [Fact]
     public void EncodesLegacyMouseSequenceAsRawBytes()
     {
         byte[] encoded = TerminalInputEncoder.EncodeMouseSequence(TerminalMouseEncoding.Default, 0, 10, 20, sgrRelease: false);

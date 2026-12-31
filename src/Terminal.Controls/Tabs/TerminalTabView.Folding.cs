@@ -158,7 +158,7 @@ public partial class TerminalTabView
         };
     }
 
-    // ASCII only, so its cell count is its length whatever the ambiguous-width setting.
+    // ASCII only, so its cell count is its length.
     internal static string FormatFoldSummary(int lineCount) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture, $"  [+] {lineCount:N0} lines folded (click to unfold)");
 

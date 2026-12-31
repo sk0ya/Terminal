@@ -586,25 +586,6 @@ public sealed class AnsiTerminalBufferTests
     }
 
     [Fact]
-    public void AmbiguousWidthReflowKeepsImagesAnchoredToTheirCell()
-    {
-        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==";
-        var buffer = new AnsiTerminalBuffer(20, 10);
-
-        // Ambiguous-width characters double in width, so the line rewraps and every cell after
-        // them moves. This reflow runs through a separate calculator from a window resize.
-        buffer.Process("¡¡¡¡abcdefgh");
-        buffer.Process("\u001b[1;7H");
-        buffer.Process("\u001b]1337;File=inline=1;width=2;height=2:" + png + "\u0007");
-        Assert.Equal((0, 6), FindImageAnchor(buffer));
-
-        buffer.AmbiguousWidthIsWide = true;
-
-        // The four leading characters now occupy eight columns, so the image - anchored two
-        // cells past them - moves to column 10 and is not dropped.
-        Assert.Equal((0, 10), FindImageAnchor(buffer));
-    }
-    [Fact]
     public void EraseBelowRemovesImagesOnTheRowsItErases()
     {
         const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC";
@@ -2728,7 +2709,6 @@ public sealed class AnsiTerminalBufferTests
         Assert.False(changed);
         Assert.False(notified);
     }
-
 
     [Fact]
     public void Osc4SetsAnsiPaletteColorAndAffectsRendering()

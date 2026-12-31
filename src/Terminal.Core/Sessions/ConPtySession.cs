@@ -1,5 +1,3 @@
-using Microsoft.Win32.SafeHandles;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Terminal.Sessions;
@@ -15,7 +13,6 @@ public sealed class ConPtySession : ITerminalSession
     private ConPtyProcessLifetime? _processLifetime;
     private bool _started;
     private DateTime _startedAtUtc;
-    private DateTime _lastOutputAtUtc;
     private bool _hasOutput;
     private bool _disposed;
 
@@ -105,7 +102,6 @@ public sealed class ConPtySession : ITerminalSession
 
             _started = true;
             _startedAtUtc = DateTime.UtcNow;
-            _lastOutputAtUtc = _startedAtUtc;
             _hasOutput = false;
         }
 
@@ -249,7 +245,6 @@ public sealed class ConPtySession : ITerminalSession
         _ = _ioPump.Start(output =>
         {
             _hasOutput = true;
-            _lastOutputAtUtc = DateTime.UtcNow;
             OutputReceived?.Invoke(this, output);
         });
     }
@@ -268,5 +263,4 @@ public sealed class ConPtySession : ITerminalSession
             Y = y;
         }
     }
-
 }

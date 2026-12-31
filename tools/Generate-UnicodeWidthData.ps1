@@ -16,16 +16,14 @@ try {
     Invoke-WebRequest -Uri $emojiVariationUrl -OutFile $emojiVariationTemporaryFile
     $groups = @{
         Wide = [System.Collections.Generic.List[object]]::new()
-        Ambiguous = [System.Collections.Generic.List[object]]::new()
         EmojiPresentation = [System.Collections.Generic.List[object]]::new()
         EmojiVariationBase = [System.Collections.Generic.List[object]]::new()
     }
     foreach ($line in Get-Content -LiteralPath $temporaryFile) {
-        if ($line -notmatch '^([0-9A-F]+)(?:\.\.([0-9A-F]+))?\s*;\s*(W|F|A)\b') { continue }
+        if ($line -notmatch '^([0-9A-F]+)(?:\.\.([0-9A-F]+))?\s*;\s*(W|F)\b') { continue }
         $start = [Convert]::ToInt32($Matches[1], 16)
         $end = if ($Matches[2]) { [Convert]::ToInt32($Matches[2], 16) } else { $start }
-        $key = if ($Matches[3] -eq 'A') { 'Ambiguous' } else { 'Wide' }
-        $groups[$key].Add(@($start, $end))
+        $groups.Wide.Add(@($start, $end))
     }
     foreach ($line in Get-Content -LiteralPath $emojiTemporaryFile) {
         if ($line -notmatch '^([0-9A-F]+)(?:\.\.([0-9A-F]+))?\s*;\s*Emoji_Presentation\b') { continue }
@@ -46,7 +44,7 @@ try {
     [void]$builder.AppendLine('internal static class UnicodeWidthData')
     [void]$builder.AppendLine('{')
     [void]$builder.AppendLine("    internal const string UnicodeVersion = `"$Version`";")
-    foreach ($key in @('Wide', 'Ambiguous', 'EmojiPresentation', 'EmojiVariationBase')) {
+    foreach ($key in @('Wide', 'EmojiPresentation', 'EmojiVariationBase')) {
         [void]$builder.AppendLine("    private static readonly int[] ${key}Ranges =")
         [void]$builder.AppendLine('    [')
         foreach ($range in $groups[$key]) {
@@ -55,7 +53,6 @@ try {
         [void]$builder.AppendLine('    ];')
     }
     [void]$builder.AppendLine('    internal static bool IsWide(int value) => Contains(WideRanges, value);')
-    [void]$builder.AppendLine('    internal static bool IsAmbiguous(int value) => Contains(AmbiguousRanges, value);')
     [void]$builder.AppendLine('    internal static bool IsEmojiPresentation(int value) => Contains(EmojiPresentationRanges, value);')
     [void]$builder.AppendLine('    internal static bool IsEmojiVariationBase(int value) => Contains(EmojiVariationBaseRanges, value);')
     [void]$builder.AppendLine('    private static bool Contains(int[] ranges, int value)')

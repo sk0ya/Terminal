@@ -25,7 +25,6 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
     private readonly List<int> _evictionScratch = [];
     private readonly Dictionary<int, List<Entry>> _movedScratch = [];
     private AnsiTerminalBuffer.TerminalRenderLineSnapshot[] _snapshot = [];
-    private bool _ambiguousAsWide;
     private bool _disposed;
 
     public int Count => _snapshot.Length;
@@ -57,12 +56,12 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         DisposableResourceOwner.DisposeAllBestEffort(DetachDrawables(_cache.Values));
     }
 
-    public int SetSnapshot(AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines, bool ambiguousAsWide)
+    public int SetSnapshot(AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(lines);
 
-        bool reuse = ambiguousAsWide == _ambiguousAsWide && _cache.Count > 0;
+        bool reuse = _cache.Count > 0;
         int maxCellLength = 0;
         foreach (ref readonly AnsiTerminalBuffer.TerminalRenderLineSnapshot line in lines.AsSpan())
         {
@@ -70,7 +69,6 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         }
 
         _snapshot = lines;
-        _ambiguousAsWide = ambiguousAsWide;
 
         if (!reuse)
         {
@@ -144,7 +142,7 @@ internal sealed class TerminalLineRenderCache<TDrawable> : IDisposable
         if (!_cache.TryGetValue(index, out Entry? entry))
         {
             AnsiTerminalBuffer.TerminalRenderLineSnapshot snapshot = _snapshot[index];
-            entry = new Entry(snapshot, TerminalLineLayoutBuilder.Create(snapshot, _ambiguousAsWide));
+            entry = new Entry(snapshot, TerminalLineLayoutBuilder.Create(snapshot));
             _cache[index] = entry;
         }
 

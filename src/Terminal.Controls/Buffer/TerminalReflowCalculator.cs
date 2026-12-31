@@ -16,33 +16,6 @@ internal static class TerminalReflowCalculator
         return 0;
     }
 
-    public static List<TerminalLine> ReflowLines(
-        List<TerminalLine> source,
-        int targetColumns,
-        int cursorSourceRow,
-        int cursorSourceColumn,
-        out int cursorTargetRow,
-        out int cursorTargetColumn,
-        int savedCursorSourceRow,
-        int savedCursorSourceColumn,
-        out int savedCursorTargetRow,
-        out int savedCursorTargetColumn)
-    {
-        return ReflowLinesWithWrapState(
-            source,
-            targetColumns,
-            cursorSourceRow,
-            cursorSourceColumn,
-            out cursorTargetRow,
-            out cursorTargetColumn,
-            savedCursorSourceRow,
-            savedCursorSourceColumn,
-            out savedCursorTargetRow,
-            out savedCursorTargetColumn,
-            out _,
-            out _);
-    }
-
     public static List<TerminalLine> ReflowLinesWithWrapState(
         List<TerminalLine> source,
         int targetColumns,
@@ -188,7 +161,6 @@ internal static class TerminalReflowCalculator
         }
 
         return result;
-
     }
 
     /// <summary>

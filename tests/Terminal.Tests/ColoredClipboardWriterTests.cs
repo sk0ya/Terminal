@@ -129,18 +129,6 @@ public sealed class ColoredClipboardWriterTests
         Assert.Contains("\\b\\i\\ul x}", rtf, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void BuildPlainTextJoinsRunsAndLinesWithCrlf()
-    {
-        StyledSelection selection = Selection(
-            [Run("foo", Red, Black), Run("bar", Green, Black)],
-            [Run("baz")]);
-
-        string text = ColoredClipboardWriter.BuildPlainText(selection);
-
-        Assert.Equal("foobar\r\nbaz", text);
-    }
-
     private static int ParseHeaderValue(string html, string name)
     {
         Match match = Regex.Match(html, $"{name}:(\\d+)");

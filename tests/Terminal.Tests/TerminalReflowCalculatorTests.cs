@@ -120,7 +120,7 @@ public sealed class TerminalReflowCalculatorTests
         out int mappedRow,
         out int mappedColumn)
     {
-        return TerminalReflowCalculator.ReflowLines(
+        return TerminalReflowCalculator.ReflowLinesWithWrapState(
             source,
             columns,
             cursorRow,
@@ -129,6 +129,8 @@ public sealed class TerminalReflowCalculatorTests
             out mappedColumn,
             cursorRow,
             cursorColumn,
+            out _,
+            out _,
             out _,
             out _);
     }

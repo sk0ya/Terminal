@@ -52,16 +52,6 @@ public partial class TerminalTabView
             _terminalBuffer.GetLogicalTextForAbsoluteLineRange(startLine, int.MaxValue));
     }
 
-    private void CancelAgentCommand(TerminalAgentCommandExecution execution)
-    {
-        _agentCommandOrchestrator.Cancel(execution);
-    }
-
-    private void TimeoutAgentCommand(TerminalAgentCommandExecution execution)
-    {
-        _agentCommandOrchestrator.Timeout(execution);
-    }
-
     /// <summary>
     /// Driven from the OSC 133 shell-zone handler to capture the output region (C..D) and
     /// exit code for the active shell-integration command. Rows soft-wrapped at the screen width

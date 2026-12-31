@@ -1,7 +1,7 @@
+using Terminal.Unicode;
 using System.Globalization;
 using System.Text;
 
-using Terminal.Buffer;
 
 namespace Terminal.Rendering;
 
@@ -21,7 +21,7 @@ internal sealed class TerminalTextCellMap
 
     public int CellLength { get; }
 
-    public static TerminalTextCellMap Create(string text, int targetCellLength, bool ambiguousAsWide)
+    public static TerminalTextCellMap Create(string text, int targetCellLength)
     {
         ArgumentNullException.ThrowIfNull(text);
         targetCellLength = Math.Max(0, targetCellLength);
@@ -50,9 +50,8 @@ internal sealed class TerminalTextCellMap
         {
             int start = starts[index];
             int end = index + 1 < starts.Length ? starts[index + 1] : text.Length;
-            int cellLength = TerminalWidthCalculator.EstimateGraphemeWidth(
-                text.AsSpan(start, end - start),
-                ambiguousAsWide);
+            int cellLength = UnicodeWidth.GetGraphemeWidth(
+                text.AsSpan(start, end - start));
             entries[index] = new Entry(start, end - start, totalCells, cellLength);
             totalCells += cellLength;
         }
@@ -82,8 +81,7 @@ internal sealed class TerminalTextCellMap
 
     public static TerminalTextCellMap Create(
         IEnumerable<(string Text, int CellLength)> segments,
-        int targetCellLength,
-        bool ambiguousAsWide)
+        int targetCellLength)
     {
         ArgumentNullException.ThrowIfNull(segments);
         var text = new StringBuilder();
@@ -92,7 +90,7 @@ internal sealed class TerminalTextCellMap
         int cellOffset = 0;
         foreach ((string segmentText, int segmentCellLength) in segments)
         {
-            TerminalTextCellMap segment = Create(segmentText, segmentCellLength, ambiguousAsWide);
+            TerminalTextCellMap segment = Create(segmentText, segmentCellLength);
             text.Append(segmentText);
             foreach (Entry entry in segment._entries)
             {

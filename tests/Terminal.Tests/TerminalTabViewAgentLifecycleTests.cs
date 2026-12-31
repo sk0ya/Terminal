@@ -254,6 +254,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
             }
         }
 
+        private static TerminalAgentCommandOrchestrator AgentOrchestrator(TerminalTabView view) =>
+            (TerminalAgentCommandOrchestrator)Field("_agentCommandOrchestrator").GetValue(view)!;
+
         public static object? ActiveExecution(TerminalTabView view) => AgentCoordinator(view).Current;
 
         public static int CurrentAbsoluteLine(TerminalTabView view)
@@ -274,9 +277,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
         public static void Unwire(TerminalTabView view, ITerminalSession session) =>
             Invoke(view, "UnwireSessionEvents", session);
         public static void Cancel(TerminalTabView view, object execution) =>
-            Invoke(view, "CancelAgentCommand", execution);
+            AgentOrchestrator(view).Cancel((TerminalAgentCommandExecution)execution);
         public static void Timeout(TerminalTabView view, object execution) =>
-            Invoke(view, "TimeoutAgentCommand", execution);
+            AgentOrchestrator(view).Timeout((TerminalAgentCommandExecution)execution);
         public static void ReplaceBuffer(TerminalTabView view) =>
             Invoke(view, "ReplaceTerminalBuffer", new AnsiTerminalBuffer(80, 24));
 

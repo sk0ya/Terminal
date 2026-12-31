@@ -152,6 +152,4 @@ internal static class TerminalHyperlinkTable
         number != 0 && s_links.TryGetValue(number, out TerminalHyperlink? link) ? link : null;
 
     public static void Release(int number) => s_links.TryRemove(number, out _);
-
-    internal static int CountForTests => s_links.Count;
 }

@@ -169,20 +169,6 @@ internal sealed class TerminalCommandNavigationCoordinator
     /// <summary>The most recent command mark, or null before the first prompt.</summary>
     public TerminalCommandMark? LastCommand => _commands.Count > 0 ? _commands[^1] : null;
 
-    /// <summary>The command whose prompt started at <paramref name="promptLine"/> (most recent wins).</summary>
-    public TerminalCommandMark? FindByPromptLine(int promptLine)
-    {
-        for (int index = _commands.Count - 1; index >= 0; index--)
-        {
-            if (_commands[index].PromptLine == promptLine)
-            {
-                return _commands[index];
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>
     /// The command that owns <paramref name="line"/>: the one whose prompt started last at or
     /// above it (ties go to the most recent one), or null above the first prompt.

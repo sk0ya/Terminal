@@ -48,54 +48,10 @@ public sealed class UnicodeWidthTests
     [InlineData(0x25A0, 1)]  // ■ (Black square) — Narrow by default
     public void AmbiguousChars_DefaultToWidth1(int codepoint, int expected)
     {
-        Assert.Equal(expected, UnicodeWidth.GetWidth(new Rune(codepoint), ambiguousAsWide: false));
+        Assert.Equal(expected, UnicodeWidth.GetWidth(new Rune(codepoint)));
     }
 
-    [Theory]
-    [InlineData(0x0391, 2)]  // Α (Greek Alpha) → Wide when enabled
-    [InlineData(0x0410, 2)]  // А (Cyrillic А) → Wide when enabled
-    [InlineData(0x20AC, 2)]  // € (Euro) → Wide when enabled
-    [InlineData(0x2192, 2)]  // → (Arrow) → Wide when enabled
-    [InlineData(0x2460, 2)]  // ① (Enclosed 1) → Wide when enabled
-    [InlineData(0x25A0, 2)]  // ■ (Black square) → Wide when enabled
-    public void AmbiguousChars_BecomeWidth2_WhenEnabled(int codepoint, int expected)
-    {
-        Assert.Equal(expected, UnicodeWidth.GetWidth(new Rune(codepoint), ambiguousAsWide: true));
-    }
-
-    [Fact]
-    public void WideChars_StayWidth2_Regardless_Of_AmbiguousFlag()
-    {
-        Rune kanji = new Rune(0x4E2D); // 中
-        Assert.Equal(2, UnicodeWidth.GetWidth(kanji, ambiguousAsWide: false));
-        Assert.Equal(2, UnicodeWidth.GetWidth(kanji, ambiguousAsWide: true));
-    }
-
-    [Fact]
-    public void AmbiguousWidthIsWide_PropagatesThrough_Buffer()
-    {
-        var buffer = new Terminal.Buffer.AnsiTerminalBuffer(40, 5);
-        buffer.AmbiguousWidthIsWide = true;
-
-        buffer.Process("Α");
-
-        var snapshot = buffer.CreateRenderSnapshot(showCursor: false);
-        Assert.True(snapshot.AmbiguousWidthIsWide);
-        Assert.Equal(2, buffer.CursorColumn);
-    }
-
-    [Fact]
-    public void AmbiguousWidthIsWide_False_TreatsGreekAsNarrow()
-    {
-        var buffer = new Terminal.Buffer.AnsiTerminalBuffer(40, 5);
-        buffer.AmbiguousWidthIsWide = false;
-
-        buffer.Process("Α");
-
-        Assert.Equal(1, buffer.CursorColumn);
-    }
-
-    [Fact]
+[Fact]
     public void GeneratedDataIsPinnedToUnicode17()
     {
         Assert.Equal("17.0.0", UnicodeWidthData.UnicodeVersion);

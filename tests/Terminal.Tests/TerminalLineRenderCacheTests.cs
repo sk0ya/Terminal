@@ -11,7 +11,7 @@ public sealed class TerminalLineRenderCacheTests
     public void LayoutAndDrawableAreCreatedLazilyAndReused()
     {
         using var cache = new TerminalLineRenderCache<FakeDrawable>();
-        cache.SetSnapshot([Line("first"), Line("second")], ambiguousAsWide: false);
+        cache.SetSnapshot([Line("first"), Line("second")]);
         int builds = 0;
 
         Assert.Equal(0, cache.CachedCount);
@@ -51,7 +51,7 @@ public sealed class TerminalLineRenderCacheTests
         FakeDrawable changed = cache.GetDrawable(1, _ => new FakeDrawable());
         FakeDrawable removed = cache.GetDrawable(2, _ => new FakeDrawable());
 
-        int max = cache.SetSnapshot([Line("same"), Line("new value")], ambiguousAsWide: false);
+        int max = cache.SetSnapshot([Line("same"), Line("new value")]);
 
         Assert.Equal(9, max);
         Assert.Same(same, cache.GetDrawable(0, _ => new FakeDrawable()));
@@ -69,7 +69,7 @@ public sealed class TerminalLineRenderCacheTests
             .Select(index => cache.GetDrawable(index, _ => new FakeDrawable()))
             .ToArray();
 
-        cache.SetSnapshot([Line("b"), Line("b"), Line("c"), Line("new")], ambiguousAsWide: false);
+        cache.SetSnapshot([Line("b"), Line("b"), Line("c"), Line("new")]);
 
         FakeDrawable[] now = Enumerable.Range(0, 4)
             .Select(index => cache.GetDrawable(index, _ => new FakeDrawable()))
@@ -90,7 +90,7 @@ public sealed class TerminalLineRenderCacheTests
         using var cache = CacheWith(Line("top"), red);
         FakeDrawable old = cache.GetDrawable(1, _ => new FakeDrawable());
 
-        cache.SetSnapshot([Line("same"), Line("bottom")], ambiguousAsWide: false);
+        cache.SetSnapshot([Line("same"), Line("bottom")]);
 
         Assert.Equal(1, old.DisposeCount);
         Assert.NotSame(old, cache.GetDrawable(0, _ => new FakeDrawable()));
@@ -101,11 +101,11 @@ public sealed class TerminalLineRenderCacheTests
     {
         AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines = [Line("old")];
         using var cache = new TerminalLineRenderCache<FakeDrawable>();
-        cache.SetSnapshot(lines, ambiguousAsWide: false);
+        cache.SetSnapshot(lines);
         FakeDrawable old = cache.GetDrawable(0, _ => new FakeDrawable());
 
         lines[0] = Line("new");
-        cache.SetSnapshot(lines, ambiguousAsWide: false);
+        cache.SetSnapshot(lines);
 
         Assert.Equal(1, old.DisposeCount);
         Assert.Equal("new", cache[0].Text);
@@ -124,23 +124,6 @@ public sealed class TerminalLineRenderCacheTests
         Assert.Equal([1, 0, 0, 1], drawables.Select(static item => item.DisposeCount).ToArray());
         Assert.Equal(2, cache.CachedCount);
         Assert.Equal(2, cache.CachedDrawableCount);
-    }
-
-    [Fact]
-    public void AmbiguousWidthChangeEvictsEverythingAndRebuildsWithNewPolicy()
-    {
-        AnsiTerminalBuffer.TerminalRenderLineSnapshot line = Line("·X", cellLength: 3);
-        using var cache = CacheWith(line);
-        TerminalLineLayout narrow = cache[0];
-        FakeDrawable drawable = cache.GetDrawable(0, _ => new FakeDrawable());
-
-        cache.SetSnapshot([line], ambiguousAsWide: true);
-
-        Assert.Equal(1, drawable.DisposeCount);
-        Assert.Equal(0, cache.CachedCount);
-        TerminalLineLayout wide = cache[0];
-        Assert.Equal(1, narrow.TextCellMap.GetCellColumn(1, preferTrailingEdge: false));
-        Assert.Equal(2, wide.TextCellMap.GetCellColumn(1, preferTrailingEdge: false));
     }
 
     [Fact]
@@ -207,7 +190,7 @@ public sealed class TerminalLineRenderCacheTests
         FakeDrawable second = cache.GetDrawable(1, _ => new FakeDrawable());
 
         Assert.Throws<InvalidOperationException>(() =>
-            cache.SetSnapshot([Line("new")], ambiguousAsWide: false));
+            cache.SetSnapshot([Line("new")]));
 
         Assert.Equal(1, first.DisposeCount);
         Assert.Equal(1, second.DisposeCount);
@@ -247,14 +230,14 @@ public sealed class TerminalLineRenderCacheTests
         cache.Dispose();
         Assert.Equal(1, first.DisposeCount);
         Assert.Equal(1, second.DisposeCount);
-        Assert.Throws<ObjectDisposedException>(() => cache.SetSnapshot([], ambiguousAsWide: false));
+        Assert.Throws<ObjectDisposedException>(() => cache.SetSnapshot([]));
     }
 
     private static TerminalLineRenderCache<FakeDrawable> CacheWith(
         params AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines)
     {
         var cache = new TerminalLineRenderCache<FakeDrawable>();
-        cache.SetSnapshot(lines, ambiguousAsWide: false);
+        cache.SetSnapshot(lines);
         return cache;
     }
 

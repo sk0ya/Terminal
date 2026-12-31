@@ -1,5 +1,3 @@
-using System.IO;
-
 namespace Terminal.Sessions;
 
 /// <summary>
@@ -125,18 +123,6 @@ public static class ShellIntegration
         ScriptFileName);
 
     /// <summary>
-    /// True when <see cref="PrepareLaunch(string)"/> would rewrite the given
-    /// command line: an interactive PowerShell launch containing only known
-    /// value-less interactive switches. Unknown or execution-mode arguments
-    /// are rejected rather than risking a change to the caller's intent.
-    /// arguments.
-    /// </summary>
-    public static bool CanInject(string? commandLine)
-    {
-        return TryParseInjectablePowerShell(commandLine);
-    }
-
-    /// <summary>
     /// Returns the command line to launch so the session emits OSC 133
     /// markers, provisioning the integration script on disk as a side effect.
     /// Returns the original command line when injection does not apply or the
@@ -149,7 +135,7 @@ public static class ShellIntegration
 
     internal static string PrepareLaunch(string commandLine, string? scriptDirectory)
     {
-        if (!TryParseInjectablePowerShell(commandLine)) return commandLine;
+        if (!CanInject(commandLine)) return commandLine;
         try { return AppendPowerShellInjection(commandLine, EnsurePowerShellScript(scriptDirectory)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -157,7 +143,13 @@ public static class ShellIntegration
         }
     }
 
-    private static bool TryParseInjectablePowerShell(string? commandLine)
+    /// <summary>
+    /// True when <see cref="PrepareLaunch(string)"/> would rewrite the given
+    /// command line: an interactive PowerShell launch containing only known
+    /// value-less interactive switches. Unknown or execution-mode arguments
+    /// are rejected rather than risking a change to the caller's intent.
+    /// </summary>
+    internal static bool CanInject(string? commandLine)
     {
         if (string.IsNullOrWhiteSpace(commandLine))
         {
@@ -180,7 +172,6 @@ public static class ShellIntegration
                 executable.Equals("powershell", StringComparison.OrdinalIgnoreCase)) &&
             ShouldInjectPowerShell(arguments);
     }
-
 
     internal static bool ShouldInjectPowerShell(IReadOnlyList<string> arguments)
     {
@@ -233,5 +224,4 @@ public static class ShellIntegration
 
         return path;
     }
-
 }

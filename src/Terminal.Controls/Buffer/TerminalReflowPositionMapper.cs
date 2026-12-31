@@ -72,17 +72,4 @@ internal static class TerminalReflowPositionMapper
         int beyondContent = Math.Max(0, positionOffset - cells.Count);
         targetColumn = Math.Min(targetCellColumn + beyondContent, targetColumns - 1);
     }
-
-    private static int FindLastOccupiedColumn(TerminalLine line)
-    {
-        for (int column = line.Cells.Length - 1; column >= 0; column--)
-        {
-            if (!string.IsNullOrEmpty(line.Cells[column].Text) && line.Cells[column].Text != " ")
-            {
-                return column;
-            }
-        }
-
-        return -1;
-    }
 }
