@@ -1,12 +1,8 @@
 namespace Terminal.Buffer;
 
-internal readonly record struct TerminalScreenMutation(bool ScrollbackChanged);
-
 internal sealed class TerminalScreenStore
 {
     private readonly int _scrollbackLimit;
-    private List<TerminalLine>? _primaryScreenBackup;
-    private List<TerminalLine>? _pendingPrimaryScreenBackup;
 
     public TerminalScreenStore(int rows, int columns, int scrollbackLimit)
     {
@@ -17,33 +13,14 @@ internal sealed class TerminalScreenStore
     public List<TerminalLine> Screen { get; private set; }
     public List<TerminalLine> Scrollback { get; } = [];
 
-    /// <summary>Adds the hyperlink number of every cell this store holds (screen, scrollback and the
-    /// kept primary screens) to <paramref name="numbers"/>.</summary>
+    /// <summary>Adds the hyperlink number of every cell this store holds (screen and scrollback) to <paramref name="numbers"/>.</summary>
     public void CollectHyperlinkNumbers(HashSet<int> numbers)
     {
-        Collect(Screen);
-        Collect(Scrollback);
-        Collect(_primaryScreenBackup);
-        Collect(_pendingPrimaryScreenBackup);
-        Collect(_leavingRows);
-
-        void Collect(List<TerminalLine>? lines)
+        foreach (TerminalLine line in Screen.Concat(Scrollback).Concat(_leavingRows))
         {
-            if (lines is null)
-            {
-                return;
-            }
-
-            foreach (TerminalLine line in lines)
-            {
-                line.CollectHyperlinkNumbers(numbers);
-            }
+            line.CollectHyperlinkNumbers(numbers);
         }
     }
-
-    /// <summary>The primary screen as it was when the alternate screen was entered; null outside it.</summary>
-    public IReadOnlyList<TerminalLine>? PrimaryScreenBackup => _primaryScreenBackup;
-    public int ScrollbackLimit => _scrollbackLimit;
 
     /// <summary>Lines dropped off the head of the scrollback so far. Absolute line numbers shift down
     /// by this much, so a line number remembered earlier is corrected by the difference.</summary>
@@ -53,10 +30,9 @@ internal sealed class TerminalScreenStore
     /// remembered under an older generation no longer points at the same text.</summary>
     public int NumberingGeneration { get; private set; }
 
-    public void ReplaceScreen(List<TerminalLine> screen)
-    {
-        Screen = screen;
-    }
+    public void ReplaceScreen(List<TerminalLine> screen) => Screen = screen;
+
+    internal static List<TerminalLine> CloneScreen(List<TerminalLine> source) => source.ConvertAll(CloneLine);
 
     /// <summary>Replaces the scrollback from <paramref name="firstRow"/> on with rewrapped rows and trims
     /// the head to the limit; the rows above stay as they are. Answers how many rows were trimmed.
@@ -80,61 +56,6 @@ internal sealed class TerminalScreenStore
         ClearedLineCount += Scrollback.Count;
         Scrollback.Clear();
         NumberingGeneration++;
-    }
-
-    public bool EnterAlternateScreen(int rows, int columns)
-    {
-        if (_primaryScreenBackup is not null)
-        {
-            return false;
-        }
-
-        _pendingPrimaryScreenBackup = null;
-        _primaryScreenBackup = CloneScreen(Screen);
-        Screen = CreateScreen(rows, columns, TerminalStyle.Default);
-        return true;
-    }
-
-    public bool ExitAlternateScreen()
-    {
-        if (_primaryScreenBackup is null)
-        {
-            return false;
-        }
-
-        Screen = CloneScreen(_primaryScreenBackup);
-        _primaryScreenBackup = null;
-        return true;
-    }
-
-    public void CapturePendingPrimaryScreen()
-    {
-        if (_primaryScreenBackup is null)
-        {
-            _pendingPrimaryScreenBackup = CloneScreen(Screen);
-        }
-    }
-
-    public void ClearPendingPrimaryScreen()
-    {
-        _pendingPrimaryScreenBackup = null;
-    }
-
-    public void ResetAlternateState()
-    {
-        _primaryScreenBackup = null;
-        _pendingPrimaryScreenBackup = null;
-    }
-
-    public void PromotePendingOrCapturePrimaryScreen()
-    {
-        if (_primaryScreenBackup is not null)
-        {
-            return;
-        }
-
-        _primaryScreenBackup = _pendingPrimaryScreenBackup ?? CloneScreen(Screen);
-        _pendingPrimaryScreenBackup = null;
     }
 
     public int AppendScrollback(TerminalLine line)
@@ -173,31 +94,21 @@ internal sealed class TerminalScreenStore
         }
     }
 
-    public TerminalScreenMutation ScrollUp(
-        int lines,
-        int top,
-        int bottom,
-        int columns,
-        TerminalStyle blankStyle,
-        bool appendToScrollback)
+    public void ScrollUp(int lines, int top, int bottom, int columns, TerminalStyle blankStyle, bool appendToScrollback)
     {
         int count = Math.Clamp(lines, 1, bottom - top + 1);
         // The rows leaving the region either move into the scrollback as they are (they leave the
         // screen, so nothing else holds them: no copy needed) or are dropped, and then come back
         // blanked as the new bottom rows. Scrolling used to allocate a copy and a blank row per line.
-        if (appendToScrollback)
+        for (int row = top; row < top + count; row++)
         {
-            for (int row = 0; row < count; row++)
+            if (appendToScrollback)
             {
-                AppendScrollback(Screen[top + row]);
+                AppendScrollback(Screen[row]);
             }
-        }
-        else
-        {
-            _leavingRows.Clear();
-            for (int row = 0; row < count; row++)
+            else
             {
-                _leavingRows.Add(Screen[top + row]);
+                _leavingRows.Add(Screen[row]);
             }
         }
 
@@ -214,7 +125,6 @@ internal sealed class TerminalScreenStore
         }
 
         _leavingRows.Clear();
-        return new TerminalScreenMutation(appendToScrollback);
     }
 
     public void ScrollDown(int lines, int top, int bottom, int columns, TerminalStyle blankStyle)
@@ -233,39 +143,17 @@ internal sealed class TerminalScreenStore
 
     public void InsertLines(int cursorRow, int scrollTop, int scrollBottom, int count, int columns, TerminalStyle blankStyle)
     {
-        if (cursorRow < scrollTop || cursorRow > scrollBottom)
+        if (cursorRow >= scrollTop && cursorRow <= scrollBottom)
         {
-            return;
-        }
-
-        int lineCount = Math.Min(Math.Max(count, 1), scrollBottom - cursorRow + 1);
-        for (int row = scrollBottom; row >= cursorRow + lineCount; row--)
-        {
-            Screen[row] = Screen[row - lineCount];
-        }
-
-        for (int row = 0; row < lineCount; row++)
-        {
-            Screen[cursorRow + row] = new TerminalLine(columns, blankStyle);
+            ScrollDown(count, cursorRow, scrollBottom, columns, blankStyle);
         }
     }
 
     public void DeleteLines(int cursorRow, int scrollTop, int scrollBottom, int count, int columns, TerminalStyle blankStyle)
     {
-        if (cursorRow < scrollTop || cursorRow > scrollBottom)
+        if (cursorRow >= scrollTop && cursorRow <= scrollBottom)
         {
-            return;
-        }
-
-        int lineCount = Math.Min(Math.Max(count, 1), scrollBottom - cursorRow + 1);
-        for (int row = cursorRow; row <= scrollBottom - lineCount; row++)
-        {
-            Screen[row] = Screen[row + lineCount];
-        }
-
-        for (int row = scrollBottom - lineCount + 1; row <= scrollBottom; row++)
-        {
-            Screen[row] = new TerminalLine(columns, blankStyle);
+            ScrollUp(count, cursorRow, scrollBottom, columns, blankStyle, appendToScrollback: false);
         }
     }
 
@@ -274,10 +162,7 @@ internal sealed class TerminalScreenStore
         int insertCount = Math.Min(Math.Max(count, 1), rightLimit - column);
         BreakWideCellsAt(Screen[row], blankStyle, column, rightLimit - insertCount, rightLimit);
         TerminalCell[] cells = Screen[row].Cells;
-        for (int target = rightLimit - 1; target >= column + insertCount; target--)
-        {
-            cells[target] = cells[target - insertCount];
-        }
+        Array.Copy(cells, column, cells, column + insertCount, rightLimit - column - insertCount);
 
         FillRange(row, column, column + insertCount, cells.Length, blankStyle);
     }
@@ -287,78 +172,25 @@ internal sealed class TerminalScreenStore
         int deleteCount = Math.Min(Math.Max(count, 1), rightLimit - column);
         BreakWideCellsAt(Screen[row], blankStyle, column, column + deleteCount, rightLimit);
         TerminalCell[] cells = Screen[row].Cells;
-        for (int target = column; target < rightLimit - deleteCount; target++)
-        {
-            cells[target] = cells[target + deleteCount];
-        }
+        Array.Copy(cells, column + deleteCount, cells, column, rightLimit - column - deleteCount);
 
         FillRange(row, rightLimit - deleteCount, rightLimit, cells.Length, blankStyle);
     }
 
-    public void ScrollLeft(
-        int top,
-        int bottom,
-        int left,
-        int rightLimit,
-        int count,
-        TerminalStyle blankStyle)
+    public void ScrollLeft(int top, int bottom, int left, int rightLimit, int count, TerminalStyle blankStyle)
     {
-        int scrollCount = Math.Min(Math.Max(count, 1), rightLimit - left);
         for (int row = top; row <= bottom; row++)
         {
-            BreakWideCellsAt(Screen[row], blankStyle, left, left + scrollCount, rightLimit);
-            TerminalCell[] cells = Screen[row].Cells;
-            for (int target = left; target < rightLimit - scrollCount; target++)
-            {
-                cells[target] = cells[target + scrollCount];
-            }
-
-            FillRange(row, rightLimit - scrollCount, rightLimit, cells.Length, blankStyle);
+            DeleteCharacters(row, left, rightLimit, count, blankStyle);
         }
     }
 
-    public void ScrollRight(
-        int top,
-        int bottom,
-        int left,
-        int rightLimit,
-        int count,
-        TerminalStyle blankStyle)
+    public void ScrollRight(int top, int bottom, int left, int rightLimit, int count, TerminalStyle blankStyle)
     {
-        int scrollCount = Math.Min(Math.Max(count, 1), rightLimit - left);
         for (int row = top; row <= bottom; row++)
         {
-            BreakWideCellsAt(Screen[row], blankStyle, left, rightLimit - scrollCount, rightLimit);
-            TerminalCell[] cells = Screen[row].Cells;
-            for (int target = rightLimit - 1; target >= left + scrollCount; target--)
-            {
-                cells[target] = cells[target - scrollCount];
-            }
-
-            FillRange(row, left, left + scrollCount, cells.Length, blankStyle);
+            InsertCharacters(row, left, rightLimit, count, blankStyle);
         }
-    }
-
-    public void InsertColumns(
-        int top,
-        int bottom,
-        int left,
-        int rightLimit,
-        int count,
-        TerminalStyle blankStyle)
-    {
-        ScrollRight(top, bottom, left, rightLimit, count, blankStyle);
-    }
-
-    public void DeleteColumns(
-        int top,
-        int bottom,
-        int left,
-        int rightLimit,
-        int count,
-        TerminalStyle blankStyle)
-    {
-        ScrollLeft(top, bottom, left, rightLimit, count, blankStyle);
     }
 
     public void EraseCharacters(int row, int column, int count, int columns, TerminalStyle blankStyle)
@@ -402,37 +234,14 @@ internal sealed class TerminalScreenStore
     {
         foreach (TerminalLine line in Screen)
         {
-            for (int column = 0; column < line.Cells.Length; column++)
-            {
-                line.Cells[column] = new TerminalCell(
-                    "E",
-                    TerminalStyle.Default,
-                    Hyperlink: null,
-                    IsContinuation: false,
-                    Width: 1);
-            }
-
+            Array.Fill(line.Cells, new TerminalCell("E", TerminalStyle.Default, Hyperlink: null, IsContinuation: false, Width: 1));
             line.IsWrapped = false;
-            if (line.HasImages) line.Images.Clear();
         }
+
+        ClearImages();
     }
 
-    public void ClearImages()
-    {
-        foreach (TerminalLine line in Screen)
-        {
-            if (line.HasImages) line.Images.Clear();
-        }
-    }
-
-    /// <summary>Drops every image anchored in <paramref name="row"/>, ignoring rows out of range.</summary>
-    public void ClearImages(int row)
-    {
-        if ((uint)row < (uint)Screen.Count)
-        {
-            if (Screen[row].HasImages) Screen[row].Images.Clear();
-        }
-    }
+    public void ClearImages() => RemoveImages(static _ => true);
 
     /// <summary>
     /// Drops the images anchored in <paramref name="row"/> whose column falls inside
@@ -440,20 +249,17 @@ internal sealed class TerminalScreenStore
     /// </summary>
     public void ClearImages(int row, int fromColumn, int toColumnExclusive)
     {
-        if ((uint)row >= (uint)Screen.Count)
+        if (Screen[row].HasImages)
         {
-            return;
+            Screen[row].Images.RemoveAll(image => image.Column >= fromColumn && image.Column < toColumnExclusive);
         }
-
-        if (Screen[row].HasImages) Screen[row].Images.RemoveAll(
-            image => image.Column >= fromColumn && image.Column < toColumnExclusive);
     }
 
-    public void RemoveImages(Func<TerminalImage, bool> predicate)
+    public void RemoveImages(Predicate<TerminalImage> predicate)
     {
         foreach (TerminalLine line in Screen)
         {
-            if (line.HasImages) line.Images.RemoveAll(image => predicate(image));
+            if (line.HasImages) line.Images.RemoveAll(predicate);
         }
     }
 
@@ -469,25 +275,14 @@ internal sealed class TerminalScreenStore
     }
 
     public void PlaceCell(
-        int row,
-        int column,
-        string text,
-        int width,
-        int columns,
-        TerminalStyle style,
-        TerminalHyperlink? hyperlink)
+        int row, int column, string text, int width, int columns, TerminalStyle style, TerminalHyperlink? hyperlink)
     {
         TerminalLine line = Screen[row];
         BreakWideCellsStraddling(line, column, column + width, style);
         line.Cells[column] = new TerminalCell(text, style, hyperlink, IsContinuation: false, Width: width);
         if (width == 2 && column + 1 < columns)
         {
-            line.Cells[column + 1] = new TerminalCell(
-                string.Empty,
-                style,
-                hyperlink,
-                IsContinuation: true,
-                Width: 0);
+            line.Cells[column + 1] = line.Cells[column].ContinuationOf();
         }
     }
 
@@ -556,7 +351,7 @@ internal sealed class TerminalScreenStore
         cells[boundary] = TerminalCell.CreateBlank(blankStyle);
     }
 
-    private static List<TerminalLine> CreateScreen(int rows, int columns, TerminalStyle blankStyle)
+    internal static List<TerminalLine> CreateScreen(int rows, int columns, TerminalStyle blankStyle)
     {
         var screen = new List<TerminalLine>(rows);
         for (int row = 0; row < rows; row++)
@@ -569,9 +364,9 @@ internal sealed class TerminalScreenStore
 
     private readonly List<TerminalLine> _leavingRows = [];
 
-    private static TerminalLine Reuse(TerminalLine? line, int columns, TerminalStyle blankStyle)
+    private static TerminalLine Reuse(TerminalLine line, int columns, TerminalStyle blankStyle)
     {
-        if (line is null || line.Cells.Length != columns)
+        if (line.Cells.Length != columns)
         {
             return new TerminalLine(columns, blankStyle);
         }
@@ -589,10 +384,5 @@ internal sealed class TerminalScreenStore
         clone.LineSize = line.LineSize;
         clone.WrittenAtUtcTicks = line.WrittenAtUtcTicks;
         return clone;
-    }
-
-    private static List<TerminalLine> CloneScreen(IEnumerable<TerminalLine> source)
-    {
-        return source.Select(CloneLine).ToList();
     }
 }

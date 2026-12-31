@@ -6,70 +6,54 @@ namespace Terminal.Buffer;
 /// </summary>
 internal static class TerminalReflowPositionMapper
 {
-    public static void Map(
+    public static TerminalGridPosition Map(
         List<TerminalLine> source,
         int logicalStart,
         int logicalEnd,
-        int positionRow,
-        int positionColumn,
+        TerminalGridPosition position,
         int targetColumns,
         int outputStart,
-        int outputCount,
-        out int targetRow,
-        out int targetColumn,
-        out bool targetWrapPending)
+        int outputCount)
     {
-        targetWrapPending = false;
         var cells = new List<TerminalCell>();
-        int positionOffset = 0;
-        int clampedPositionRow = Math.Clamp(positionRow, logicalStart, logicalEnd);
+        int positionOffset = Math.Max(0, position.Column);
         for (int row = logicalStart; row <= logicalEnd; row++)
         {
             TerminalLine line = source[row];
             int length = TerminalReflowCalculator.ContinuedLength(line, TerminalReflowCalculator.ContinuesOnNextRow(line));
-            if (row < clampedPositionRow)
-            {
-                positionOffset += length;
-            }
-
-            for (int column = 0; column < length; column++)
-            {
-                cells.Add(line.Cells[column]);
-            }
+            positionOffset += row < position.Row ? length : 0;
+            cells.AddRange(line.Cells.AsSpan(0, length));
         }
 
-        positionOffset += Math.Max(0, positionColumn);
         int rowOffset = 0;
-        int targetCellColumn = 0;
+        int column = 0;
         for (int offset = 0; offset < Math.Min(positionOffset, cells.Count); offset++)
         {
             TerminalCell cell = cells[offset];
-            if (!cell.IsContinuation && cell.Width == 2 && targetCellColumn == targetColumns - 1)
+            if (!cell.IsContinuation && cell.Width == 2 && column == targetColumns - 1)
             {
                 rowOffset++;
-                targetCellColumn = 0;
+                column = 0;
             }
 
-            targetCellColumn++;
-            if (targetCellColumn >= targetColumns)
+            if (++column >= targetColumns)
             {
                 rowOffset++;
-                targetCellColumn = 0;
+                column = 0;
             }
         }
 
         if (positionOffset >= cells.Count && rowOffset >= outputCount)
         {
-            targetRow = outputStart + outputCount - 1;
-            targetColumn = targetColumns - 1;
-            targetWrapPending = true;
-            return;
+            return new(outputStart + outputCount - 1, targetColumns - 1, position.WrapPending);
         }
 
-        targetRow = outputStart + Math.Min(rowOffset, outputCount - 1);
         // 行末の空白は中身として運ばないので、その後ろにある位置（"PS> " の次のカーソル）は運ばなかった桁数を
         // 足して戻す。足さないと空白のぶん左へ寄り、シェルの思うカーソル位置とずれる。
         int beyondContent = Math.Max(0, positionOffset - cells.Count);
-        targetColumn = Math.Min(targetCellColumn + beyondContent, targetColumns - 1);
+        return new(
+            outputStart + Math.Min(rowOffset, outputCount - 1),
+            Math.Min(column + beyondContent, targetColumns - 1),
+            WrapPending: false);
     }
 }

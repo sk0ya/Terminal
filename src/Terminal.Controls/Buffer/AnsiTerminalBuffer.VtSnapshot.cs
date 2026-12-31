@@ -39,7 +39,7 @@ internal sealed partial class AnsiTerminalBuffer
     internal IReadOnlyList<TerminalLine> ScreenLinesForTests => _screen;
 
     internal IReadOnlyList<TerminalLine> PrimaryLines =>
-        _scrollback.Concat(_screenStore.PrimaryScreenBackup ?? _screen).ToList();
+        _scrollback.Concat(_primaryScreenBackup?.Lines ?? _screen).ToList();
 
     internal int Columns => _columns;
     internal int Rows => _rows;
@@ -108,8 +108,6 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-    private void RaiseAlternateScreenExited() => AlternateScreenExited?.Invoke();
-
     internal string CreateVtSnapshot(
         IReadOnlyList<TerminalShellMark> marks,
         string? currentDirectory,
@@ -123,7 +121,7 @@ internal sealed partial class AnsiTerminalBuffer
 
         bool realAlternateScreen = _primaryScreenBackup is not null && !_syntheticAlternateScreenActive;
         IReadOnlyList<TerminalLine> primaryScreen = realAlternateScreen
-            ? _screenStore.PrimaryScreenBackup ?? _screen
+            ? _primaryScreenBackup!.Lines
             : _screen;
 
         ILookup<int, TerminalShellMark> marksByLine = marks.ToLookup(mark => mark.AbsoluteLine);
@@ -166,8 +164,8 @@ internal sealed partial class AnsiTerminalBuffer
         if (realAlternateScreen)
         {
             ScreenState primary = _primaryScreenBackup!;
-            writer.MoveCursor(primary.CursorRow, primary.CursorColumn);
-            writer.SetStyle(primary.Style, primary.CurrentHyperlink);
+            writer.MoveCursor(primary.Cursor.Row, primary.Cursor.Column);
+            writer.SetStyle(primary.Cursor.Style, primary.Cursor.Hyperlink);
             // 1049 saves the cursor on the way in and restores it on the way out, so leaving the
             // alternate screen later puts the cursor back on the primary prompt.
             output.Append("\u001b[?1049h");
@@ -205,14 +203,14 @@ internal sealed partial class AnsiTerminalBuffer
 
         // Last: a title change is what ends a synthetic alternate screen, so it must not land before
         // the content it would otherwise act on.
-        if (!string.IsNullOrEmpty(_windowTitle))
+        if (!string.IsNullOrEmpty(WindowTitle))
         {
-            output.Append("\u001b]2;").Append(_windowTitle).Append('\u0007');
+            output.Append("\u001b]2;").Append(WindowTitle).Append('\u0007');
         }
 
-        if (!string.IsNullOrEmpty(_iconTitle) && _iconTitle != _windowTitle)
+        if (!string.IsNullOrEmpty(IconTitle) && IconTitle != WindowTitle)
         {
-            output.Append("\u001b]1;").Append(_iconTitle).Append('\u0007');
+            output.Append("\u001b]1;").Append(IconTitle).Append('\u0007');
         }
 
         output.Append(ReplayEndSequence);
@@ -234,12 +232,12 @@ internal sealed partial class AnsiTerminalBuffer
             output.Append(CultureInfo.InvariantCulture, $"\u001b[{_leftMargin + 1};{_rightMargin + 1}s");
         }
 
-        if (_savedCursorRow != 0 || _savedCursorColumn != 0 ||
-            _savedStyle != TerminalStyle.Default || _savedHyperlink is not null)
+        if (_saved.Row != 0 || _saved.Column != 0 ||
+            _saved.Style != TerminalStyle.Default || _saved.Hyperlink is not null)
         {
             // DECSC saves the pen with the position, so a program's DECRC gets its colors back too.
-            writer.MoveCursor(_savedCursorRow, _savedCursorColumn);
-            writer.SetStyle(_savedStyle, _savedHyperlink);
+            writer.MoveCursor(_saved.Row, _saved.Column);
+            writer.SetStyle(_saved.Style, _saved.Hyperlink);
             output.Append("\u001b7");
         }
 
@@ -261,19 +259,19 @@ internal sealed partial class AnsiTerminalBuffer
             output.Append(CultureInfo.InvariantCulture, $"\u001b[?{mode}{(enabled ? 'h' : 'l')}");
         }
 
-        if (_applicationCursorKeys) Private(1, true);
-        if (_applicationKeypad) output.Append("\u001b=");
+        if (ApplicationCursorKeysEnabled) Private(1, true);
+        if (ApplicationKeypadEnabled) output.Append("\u001b=");
         if (_screenReverse) Private(5, true);
         if (!_autoWrapEnabled) Private(7, false);
         if (_reverseWraparound) Private(45, true);
-        if (!_cursorVisible) Private(25, false);
+        if (!CursorVisible) Private(25, false);
         int cursorStyle = GetCursorStyleParameter();
         if (cursorStyle != 1)
         {
             output.Append(CultureInfo.InvariantCulture, $"\u001b[{cursorStyle} q");
         }
 
-        switch (_mouseTrackingMode)
+        switch (MouseTrackingMode)
         {
             case TerminalMouseTrackingMode.X10: Private(9, true); break;
             case TerminalMouseTrackingMode.Normal: Private(1000, true); break;
@@ -284,25 +282,25 @@ internal sealed partial class AnsiTerminalBuffer
         if (_useUtf8MouseEncoding) Private(1005, true);
         if (_useSgrMouseEncoding) Private(1006, true);
         if (_useUrxvtMouseEncoding) Private(1015, true);
-        if (_mousePixelMode) Private(1016, true);
-        if (_focusReportingEnabled) Private(1004, true);
-        if (_alternateScrollEnabled) Private(1007, true);
-        if (_bracketedPasteEnabled) Private(2004, true);
-        if (!_altSendsEscape) Private(1036, false);
+        if (MousePixelMode) Private(1016, true);
+        if (FocusReportingEnabled) Private(1004, true);
+        if (AlternateScrollEnabled) Private(1007, true);
+        if (BracketedPasteEnabled) Private(2004, true);
+        if (!AltSendsEscape) Private(1036, false);
         if (_insertMode) output.Append("\u001b[4h");
         if (_lineFeedNewlineMode) output.Append("\u001b[20h");
-        if (_modifyOtherKeys > 0)
+        if (ModifyOtherKeysLevel > 0)
         {
-            output.Append(CultureInfo.InvariantCulture, $"\u001b[>4;{_modifyOtherKeys}m");
+            output.Append(CultureInfo.InvariantCulture, $"\u001b[>4;{ModifyOtherKeysLevel}m");
         }
 
-        if (_kittyKeyboardFlags > 0)
+        if (KittyKeyboardFlags > 0)
         {
-            output.Append(CultureInfo.InvariantCulture, $"\u001b[>{_kittyKeyboardFlags}u");
+            output.Append(CultureInfo.InvariantCulture, $"\u001b[>{KittyKeyboardFlags}u");
         }
 
-        if (_g0CharacterSet == TerminalCharacterSet.DecSpecialGraphics) output.Append("\u001b(0");
-        if (_g1CharacterSet == TerminalCharacterSet.DecSpecialGraphics) output.Append("\u001b)0");
+        if (_characterSets[0] == TerminalCharacterSet.DecSpecialGraphics) output.Append("\u001b(0");
+        if (_characterSets[1] == TerminalCharacterSet.DecSpecialGraphics) output.Append("\u001b)0");
         if (_glLevel == 1) output.Append('\u000e');
     }
 
@@ -357,6 +355,50 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         return indices;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="style"/> as SGR parameters to follow a reset, each with its leading ';'.
+    /// Colors were resolved to RGB when they were written, against this buffer's palette. Writing
+    /// them back as RGB would pin them to that palette, so given a <paramref name="palette"/> a color
+    /// that is one of its entries goes out as its index and the reader resolves it against its own theme.
+    /// </summary>
+    private static void AppendSgrParameters(StringBuilder output, TerminalStyle style, Color[]? palette)
+    {
+        if (style.Bold) output.Append(";1");
+        if (style.Dim) output.Append(";2");
+        if (style.Italic) output.Append(";3");
+        output.Append(style.UnderlineStyle switch
+        {
+            UnderlineStyle.None => "",
+            UnderlineStyle.Single => ";4",
+            _ => $";4:{(int)style.UnderlineStyle}",
+        });
+        if (style.Blink) output.Append(";5");
+        if (style.Inverse) output.Append(";7");
+        if (style.Invisible) output.Append(";8");
+        if (style.Strikethrough) output.Append(";9");
+        if (style.Overline) output.Append(";53");
+        AppendColor(style.Foreground, 38, palette);
+        AppendColor(style.Background, 48, palette);
+        AppendColor(style.UnderlineColor, 58, palette: null);
+
+        void AppendColor(Color? color, int extended, Color[]? palette)
+        {
+            if (color is not Color value)
+            {
+                return;
+            }
+
+            int index = palette is null ? -1 : Array.IndexOf(palette, value);
+            output.Append(index switch
+            {
+                >= 0 and < 8 => $";{extended - 8 + index}",
+                >= 8 and < 16 => $";{extended + 52 + index - 8}",
+                _ when palette is not null && XtermCubeIndices.TryGetValue(value, out int cube) => $";{extended};5;{cube}",
+                _ => $";{extended};2;{value.R};{value.G};{value.B}",
+            });
+        }
     }
 
     private sealed class SnapshotWriter(Color[] palette)
@@ -452,63 +494,9 @@ internal sealed partial class AnsiTerminalBuffer
             }
 
             Output.Append("\u001b[0");
-            if (style.Bold) Output.Append(";1");
-            if (style.Dim) Output.Append(";2");
-            if (style.Italic) Output.Append(";3");
-            switch (style.UnderlineStyle)
-            {
-                case UnderlineStyle.Single: Output.Append(";4"); break;
-                case UnderlineStyle.Double: Output.Append(";4:2"); break;
-                case UnderlineStyle.Curly: Output.Append(";4:3"); break;
-                case UnderlineStyle.Dotted: Output.Append(";4:4"); break;
-                case UnderlineStyle.Dashed: Output.Append(";4:5"); break;
-            }
-
-            if (style.Blink) Output.Append(";5");
-            if (style.Inverse) Output.Append(";7");
-            if (style.Invisible) Output.Append(";8");
-            if (style.Strikethrough) Output.Append(";9");
-            if (style.Overline) Output.Append(";53");
-            AppendColor(style.Foreground, 30, 90, 38);
-            AppendColor(style.Background, 40, 100, 48);
-            if (style.UnderlineColor is Color underline)
-            {
-                Output.Append(CultureInfo.InvariantCulture, $";58;2;{underline.R};{underline.G};{underline.B}");
-            }
-
+            AppendSgrParameters(Output, style, palette);
             Output.Append('m');
             _style = style;
-        }
-
-        /// <summary>
-        /// Colors were resolved to RGB when they were written, against this buffer's palette. Writing
-        /// them back as RGB would pin them to that palette, so a color that is a palette entry goes
-        /// back out as its index and the reader resolves it against its own theme.
-        /// </summary>
-        private void AppendColor(Color? color, int normalBase, int brightBase, int extended)
-        {
-            if (color is not Color value)
-            {
-                return;
-            }
-
-            int paletteIndex = Array.IndexOf(palette, value);
-            if (paletteIndex is >= 0 and < 8)
-            {
-                Output.Append(';').Append((normalBase + paletteIndex).ToString(CultureInfo.InvariantCulture));
-            }
-            else if (paletteIndex is >= 8 and < 16)
-            {
-                Output.Append(';').Append((brightBase + paletteIndex - 8).ToString(CultureInfo.InvariantCulture));
-            }
-            else if (XtermCubeIndices.TryGetValue(value, out int cubeIndex))
-            {
-                Output.Append(CultureInfo.InvariantCulture, $";{extended};5;{cubeIndex}");
-            }
-            else
-            {
-                Output.Append(CultureInfo.InvariantCulture, $";{extended};2;{value.R};{value.G};{value.B}");
-            }
         }
 
         private static int LastMeaningfulColumn(ReadOnlySpan<TerminalCell> cells)

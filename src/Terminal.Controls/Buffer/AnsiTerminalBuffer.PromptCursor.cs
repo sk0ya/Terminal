@@ -102,9 +102,6 @@ internal sealed partial class AnsiTerminalBuffer
         return targetIndex - cursorIndex;
     }
 
-    private TerminalLine LineAt(int absoluteLine) =>
-        absoluteLine < _scrollback.Count ? _scrollback[absoluteLine] : _screen[absoluteLine - _scrollback.Count];
-
     private static int InputEnd(TerminalLine line, int atLeast)
     {
         int end = line.Cells.Length;

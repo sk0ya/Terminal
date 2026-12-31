@@ -1,5 +1,8 @@
 namespace Terminal.Buffer;
 
+/// <summary>A cell on the grid, and whether a character written there left the wrap to the next row pending.</summary>
+internal readonly record struct TerminalGridPosition(int Row, int Column, bool WrapPending);
+
 internal static class TerminalReflowCalculator
 {
     /// <summary>論理行（折り返しでつながった行）のうち、最初に時刻を持っている行の時刻。無ければ 0。</summary>
@@ -16,91 +19,66 @@ internal static class TerminalReflowCalculator
         return 0;
     }
 
-    public static List<TerminalLine> ReflowLinesWithWrapState(
+    /// <summary>
+    /// 幅 <paramref name="targetColumns"/> に折り返し直す。<paramref name="positions"/>（カーソルなど）の写し先を
+    /// <paramref name="mapped"/> に返す。
+    /// </summary>
+    public static List<TerminalLine> ReflowLines(
         List<TerminalLine> source,
         int targetColumns,
-        int cursorSourceRow,
-        int cursorSourceColumn,
-        out int cursorTargetRow,
-        out int cursorTargetColumn,
-        int savedCursorSourceRow,
-        int savedCursorSourceColumn,
-        out int savedCursorTargetRow,
-        out int savedCursorTargetColumn,
-        out bool cursorTargetWrapPending,
-        out bool savedCursorTargetWrapPending,
+        ReadOnlySpan<TerminalGridPosition> positions,
+        out TerminalGridPosition[] mapped,
         bool keepWidthOfUnchangedLines = false)
     {
         // 幅を変えるたび（ウィンドウやペインの縁を引きずる間は毎フレーム）スクロールバックの全行を通るので、
         // 論理行ごとの作業用リストは使い回す。1 万行で 1 回 100ms を超え、描画が引きずりに 1 拍遅れていた。
         var result = new List<TerminalLine>(source.Count);
-        cursorTargetRow = cursorTargetColumn = savedCursorTargetRow = savedCursorTargetColumn = 0;
-        cursorTargetWrapPending = savedCursorTargetWrapPending = false;
+        mapped = new TerminalGridPosition[positions.Length];
         var cells = new List<TerminalCell>(targetColumns * 2);
         var images = new List<(int Offset, TerminalImage Image)>();
         int sourceRow = 0;
         while (sourceRow < source.Count)
         {
             int logicalStart = sourceRow;
+            int outputStart = result.Count;
             if (TryCarryVerbatim(source[sourceRow], targetColumns, keepWidthOfUnchangedLines, out TerminalLine? carried))
             {
                 // 1 行で完結し、新しい幅にそのまま収まる行（大半の行）は中身が変わらない。同じ幅なら行そのものを、
                 // 幅が違えば中身を写しただけの行を置く。
                 result.Add(carried);
-                if (cursorSourceRow == sourceRow)
-                {
-                    TerminalReflowPositionMapper.Map(source, sourceRow, sourceRow, cursorSourceRow, cursorSourceColumn,
-                        targetColumns, result.Count - 1, 1, out cursorTargetRow, out cursorTargetColumn,
-                        out cursorTargetWrapPending);
-                }
-
-                if (savedCursorSourceRow == sourceRow)
-                {
-                    TerminalReflowPositionMapper.Map(source, sourceRow, sourceRow, savedCursorSourceRow, savedCursorSourceColumn,
-                        targetColumns, result.Count - 1, 1, out savedCursorTargetRow, out savedCursorTargetColumn,
-                        out savedCursorTargetWrapPending);
-                }
-
                 sourceRow++;
-                continue;
-            }
-
-            cells.Clear();
-            images.Clear();
-            do
-            {
-                TerminalLine line = source[sourceRow];
-                bool continues = ContinuesOnNextRow(line);
-                int length = ContinuedLength(line, continues);
-                // Anchor each image at its offset from the start of the logical line, so it can be
-                // remapped onto whichever target row that cell ends up on.
-                TerminalReflowImages.Collect(line, cells.Count, images);
-                cells.AddRange(new ReadOnlySpan<TerminalCell>(line.Cells, 0, length));
-
-                sourceRow++;
-                if (!continues)
-                {
-                    break;
-                }
-            }
-            while (sourceRow < source.Count);
-
-            int logicalEnd = sourceRow - 1;
-            int outputStart = result.Count;
-            TerminalLineSize lineSize = source[logicalStart].LineSize;
-            long writtenAt = FirstWrittenAt(source, logicalStart, logicalEnd);
-            if (cells.Count == 0)
-            {
-                var line = new TerminalLine(targetColumns, TerminalStyle.Default) { LineSize = lineSize, WrittenAtUtcTicks = writtenAt };
-                TerminalReflowImages.PlaceRemaining(line, images, 0, targetColumns);
-                result.Add(line);
             }
             else
             {
-                int offset = 0;
-                while (offset < cells.Count)
+                cells.Clear();
+                images.Clear();
+                do
                 {
-                    var line = new TerminalLine(targetColumns, TerminalStyle.Default) { LineSize = lineSize, WrittenAtUtcTicks = writtenAt };
+                    TerminalLine line = source[sourceRow];
+                    bool continues = ContinuesOnNextRow(line);
+                    int length = ContinuedLength(line, continues);
+                    // Anchor each image at its offset from the start of the logical line, so it can be
+                    // remapped onto whichever target row that cell ends up on.
+                    TerminalReflowImages.Collect(line, cells.Count, images);
+                    cells.AddRange(new ReadOnlySpan<TerminalCell>(line.Cells, 0, length));
+
+                    sourceRow++;
+                    if (!continues)
+                    {
+                        break;
+                    }
+                }
+                while (sourceRow < source.Count);
+
+                long writtenAt = FirstWrittenAt(source, logicalStart, sourceRow - 1);
+                int offset = 0;
+                do
+                {
+                    var line = new TerminalLine(targetColumns, TerminalStyle.Default)
+                    {
+                        LineSize = source[logicalStart].LineSize,
+                        WrittenAtUtcTicks = writtenAt,
+                    };
                     int lineStartOffset = offset;
                     int column = 0;
                     while (offset < cells.Count && column < targetColumns)
@@ -142,21 +120,17 @@ internal static class TerminalReflowCalculator
 
                     result.Add(line);
                 }
+                while (offset < cells.Count);
             }
 
-            // 位置の写し先を求めるのは、その位置を含む論理行だけでよい（他の行の答えは使わない）。
-            if (cursorSourceRow >= logicalStart && cursorSourceRow <= logicalEnd)
+            for (int index = 0; index < positions.Length; index++)
             {
-                TerminalReflowPositionMapper.Map(source, logicalStart, logicalEnd, cursorSourceRow, cursorSourceColumn,
-                    targetColumns, outputStart, result.Count - outputStart, out cursorTargetRow, out cursorTargetColumn,
-                    out cursorTargetWrapPending);
-            }
-
-            if (savedCursorSourceRow >= logicalStart && savedCursorSourceRow <= logicalEnd)
-            {
-                TerminalReflowPositionMapper.Map(source, logicalStart, logicalEnd, savedCursorSourceRow, savedCursorSourceColumn,
-                    targetColumns, outputStart, result.Count - outputStart, out savedCursorTargetRow, out savedCursorTargetColumn,
-                    out savedCursorTargetWrapPending);
+                // 位置の写し先を求めるのは、その位置を含む論理行だけでよい（他の行の答えは使わない）。
+                if (positions[index].Row >= logicalStart && positions[index].Row < sourceRow)
+                {
+                    mapped[index] = TerminalReflowPositionMapper.Map(
+                        source, logicalStart, sourceRow - 1, positions[index], targetColumns, outputStart, result.Count - outputStart);
+                }
             }
         }
 
@@ -193,86 +167,23 @@ internal static class TerminalReflowCalculator
             }
         }
 
-        long writtenAt = line.WrittenAtUtcTicks;
         if (!line.IsWrapped && (keepWidth || line.Cells.Length == targetColumns) && TailIsDefaultBlank(line, length))
         {
             return true;
         }
 
-        carried = new TerminalLine(targetColumns, TerminalStyle.Default) { LineSize = line.LineSize, WrittenAtUtcTicks = writtenAt };
+        carried = new TerminalLine(targetColumns, TerminalStyle.Default) { LineSize = line.LineSize, WrittenAtUtcTicks = line.WrittenAtUtcTicks };
         Array.Copy(line.Cells, carried.Cells, length);
         return true;
     }
 
-    private static bool TailIsDefaultBlank(TerminalLine line, int from)
-    {
-        TerminalCell blank = TerminalCell.CreateBlank(TerminalStyle.Default);
-        for (int column = from; column < line.Cells.Length; column++)
-        {
-            if (line.Cells[column] != blank)
-            {
-                return false;
-            }
-        }
+    private static bool TailIsDefaultBlank(TerminalLine line, int from) =>
+        !line.Cells.AsSpan(from).ContainsAnyExcept(TerminalCell.CreateBlank(TerminalStyle.Default));
 
-        return true;
-    }
-
-    public static List<TerminalLine> ResizeScreenBuffer(
-        List<TerminalLine> sourceScreen,
-        int sourceRows,
-        int sourceColumns,
-        int targetRows,
-        int targetColumns,
-        bool preserveBottomRows)
-    {
-        var resizedScreen = CreateScreen(targetRows, targetColumns);
-        int copyRows = Math.Min(sourceRows, targetRows);
-        int copyColumns = Math.Min(sourceColumns, targetColumns);
-        int sourceStartRow = preserveBottomRows && targetRows < sourceRows
-            ? sourceRows - targetRows
-            : 0;
-        int targetStartRow = preserveBottomRows && targetRows > sourceRows
-            ? targetRows - sourceRows
-            : 0;
-
-        for (int row = 0; row < copyRows; row++)
-        {
-            TerminalLine source = sourceScreen[sourceStartRow + row];
-            TerminalLine target = resizedScreen[targetStartRow + row];
-            Array.Copy(source.Cells, 0, target.Cells, 0, copyColumns);
-            target.LineSize = source.LineSize;
-            TerminalReflowImages.CopyClamped(source, target, targetColumns);
-            SanitizeRightEdge(source, target, copyColumns, sourceColumns);
-        }
-
-        return resizedScreen;
-    }
-
-    private static void SanitizeRightEdge(TerminalLine source, TerminalLine target, int copiedColumns, int sourceColumns)
-    {
-        if (copiedColumns <= 0 || copiedColumns >= sourceColumns)
-        {
-            return;
-        }
-
-        if (source.Cells[copiedColumns].IsContinuation)
-        {
-            int lastCopiedColumn = copiedColumns - 1;
-            target.Cells[lastCopiedColumn] = TerminalCell.CreateBlank(TerminalStyle.Default);
-        }
-    }
-
-    private static List<TerminalLine> CreateScreen(int rows, int columns)
-    {
-        var screen = new List<TerminalLine>(rows);
-        for (int row = 0; row < rows; row++)
-        {
-            screen.Add(new TerminalLine(columns, TerminalStyle.Default));
-        }
-
-        return screen;
-    }
+    /// <summary>折り返し直しで運ぶ桁数。続く行は右端まで（詰め物の桁は除く）、続かない行は最後の文字まで。</summary>
+    internal static int ContinuedLength(TerminalLine line, bool continues) => continues
+        ? line.Columns - (line.IsPaddedAtEnd && line.Columns > 0 ? 1 : 0)
+        : FindLastOccupiedColumn(line) + 1;
 
     /// <summary>
     /// この行が次の行へ文字として続いているか。折り返しの印があっても、行末が既定の空白なら続いていないと見る。
@@ -281,11 +192,6 @@ internal static class TerminalReflowCalculator
     /// 「入力 + 空白 + 次の行の出力やプロンプト」が 1 行につながってしまう。本当の文章が行末の空白でちょうど
     /// 折り返していた場合は、そこで改行される（つながりを 1 か所失うだけで、文字は消えない）。
     /// </summary>
-    /// <summary>折り返し直しで運ぶ桁数。続く行は右端まで（詰め物の桁は除く）、続かない行は最後の文字まで。</summary>
-    internal static int ContinuedLength(TerminalLine line, bool continues) => continues
-        ? line.Columns - (line.IsPaddedAtEnd && line.Columns > 0 ? 1 : 0)
-        : FindLastOccupiedColumn(line) + 1;
-
     internal static bool ContinuesOnNextRow(TerminalLine line)
     {
         if (!line.IsWrapped || line.Columns == 0 || line.IsWrapCertain)
@@ -298,16 +204,6 @@ internal static class TerminalReflowCalculator
         return !blank;
     }
 
-    internal static int FindLastOccupiedColumn(TerminalLine line)
-    {
-        for (int column = line.Cells.Length - 1; column >= 0; column--)
-        {
-            if (!line.Cells[column].HasBlankText)
-            {
-                return column;
-            }
-        }
-
-        return -1;
-    }
+    internal static int FindLastOccupiedColumn(TerminalLine line) =>
+        Array.FindLastIndex(line.Cells, static cell => !cell.HasBlankText);
 }

@@ -34,11 +34,10 @@ public sealed class TerminalScreenStoreTests
         store.Screen[1] = Line(4, "B");
         store.Screen[2] = Line(4, "C");
 
-        TerminalScreenMutation mutation = store.ScrollUp(
+        store.ScrollUp(
             lines: 1, top: 0, bottom: 2, columns: 4, TerminalStyle.Default, appendToScrollback: true);
         store.Screen[1].Cells[0] = Cell("X");
 
-        Assert.True(mutation.ScrollbackChanged);
         Assert.Equal("A", Text(store.Scrollback[0]));
         Assert.Equal(["B", "X", ""], store.Screen.Select(Text));
     }
@@ -52,10 +51,9 @@ public sealed class TerminalScreenStoreTests
             store.Screen[row] = Line(4, row.ToString());
         }
 
-        TerminalScreenMutation mutation = store.ScrollUp(
+        store.ScrollUp(
             lines: 1, top: 1, bottom: 2, columns: 4, TerminalStyle.Default, appendToScrollback: false);
 
-        Assert.False(mutation.ScrollbackChanged);
         Assert.Empty(store.Scrollback);
         Assert.Equal(["0", "2", "", "3"], store.Screen.Select(Text));
     }
@@ -74,35 +72,6 @@ public sealed class TerminalScreenStoreTests
 
         store.DeleteLines(cursorRow: 1, scrollTop: 1, scrollBottom: 3, count: 1, columns: 4, TerminalStyle.Default);
         Assert.Equal(["0", "1", "2", ""], store.Screen.Select(Text));
-    }
-
-    [Fact]
-    public void EnterAndExitAlternateScreenRestoreClonedPrimaryCollection()
-    {
-        var store = new TerminalScreenStore(rows: 2, columns: 4, scrollbackLimit: 10);
-        store.Screen[0] = Line(4, "main");
-
-        Assert.True(store.EnterAlternateScreen(rows: 2, columns: 4));
-        store.Screen[0] = Line(4, "alt");
-        Assert.True(store.ExitAlternateScreen());
-
-        Assert.Equal("main", Text(store.Screen[0]));
-        Assert.False(store.ExitAlternateScreen());
-    }
-
-    [Fact]
-    public void PendingPrimaryScreenCanBePromotedAfterCurrentScreenChanges()
-    {
-        var store = new TerminalScreenStore(rows: 2, columns: 4, scrollbackLimit: 10);
-        store.Screen[0] = Line(4, "main");
-        store.CapturePendingPrimaryScreen();
-        store.Screen[0] = Line(4, "work");
-
-        store.PromotePendingOrCapturePrimaryScreen();
-        store.Screen[0] = Line(4, "alt");
-        Assert.True(store.ExitAlternateScreen());
-
-        Assert.Equal("main", Text(store.Screen[0]));
     }
 
     [Fact]

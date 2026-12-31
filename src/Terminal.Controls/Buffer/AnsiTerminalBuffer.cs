@@ -97,17 +97,11 @@ internal sealed partial class AnsiTerminalBuffer
     private Color _defaultForeground = TerminalColorTheme.Default.Foreground;
     private Color _defaultBackground = TerminalColorTheme.Default.Background;
     private Color _cursorAccent = TerminalColorTheme.Default.Cursor;
-    // Theme-provided reset targets for OSC 110/111/112 (reset dynamic fg/bg/cursor to the configured default).
-    private Color _themeForeground = TerminalColorTheme.Default.Foreground;
-    private Color _themeBackground = TerminalColorTheme.Default.Background;
-    private Color _themeCursor = TerminalColorTheme.Default.Cursor;
-    private readonly Color[] _defaultAnsiPalette = TerminalColorTheme.Default.AnsiPalette.ToArray();
     private readonly Color[] _ansiPalette = TerminalColorTheme.Default.AnsiPalette.ToArray();
     private readonly TerminalScreenStore _screenStore;
     private readonly List<TerminalRenderLineSnapshot> _scrollbackRenderCache = [];
     // スクロールバックを最後に全部折り返し直した桁数と、まだ折り返し直していない行が残っているか。
     private int _historyColumns;
-    private bool _historyReflowPending;
     private readonly VtParser _parser;
     private readonly StringBuilder _pendingClusterText = new();
     private readonly Dictionary<int, bool> _savedPrivateModes = [];
@@ -125,66 +119,36 @@ internal sealed partial class AnsiTerminalBuffer
     private int _cursorColumn;
     // DEC autowrap is a pending state, not an extra grid column.
     private bool _wrapPending;
-    private int _savedCursorRow;
-    private int _savedCursorColumn;
-    private bool _savedWrapPending;
     private int _scrollTop;
     private int _scrollBottom;
     private int _leftMargin;
     private int _rightMargin;
     private bool _leftRightMarginEnabled;
     private TerminalStyle _currentStyle = TerminalStyle.Default;
-    private TerminalStyle _savedStyle = TerminalStyle.Default;
-    private bool _cursorVisible = true;
-    private bool _cursorBlinkEnabled = true;
-    private bool _applicationCursorKeys;
-    private bool _applicationKeypad;
     private bool _insertMode;
     private bool _originMode;
     private bool _autoWrapEnabled = true;
-    private bool _alternateScrollEnabled;
-    private bool _bracketedPasteEnabled;
-    private bool _focusReportingEnabled;
-    private int _modifyOtherKeys; // 0 = off, 1 = level1, 2 = level2
-    private bool _synchronizedUpdateActive;
     private bool _synchronizedUpdateEndedDuringProcess;
     private bool _syntheticAlternateScreenActive;
     // The window title the shell owned before the synthetic alternate screen was entered; getting
     // it back is what ends that screen. See UpdateSyntheticAlternateScreenFromTitle.
     private string _syntheticAlternateScreenEntryTitle = string.Empty;
     private int _glLevel; // GL invocation: 0=G0, 1=G1, 2=G2, 3=G3 (SI / SO / LS2 / LS3)
-    private int _savedGlLevel;
     private int _singleShift = -1; // -1 = none, 2 = SS2 (G2), 3 = SS3 (G3); applies to next graphic char only
     private bool _lineFeedNewlineMode; // LNM (ANSI mode 20): LF / VT / FF also perform a carriage return
-    private bool _altSendsEscape = true; // DEC private modes 1036 / 1039: Meta/Alt prefixes an ESC on key input
     private bool _eightBitInput; // DEC private mode 1034: interpret Meta (8-bit input). Tracked for DECRQM; no functional change on Windows
     private bool _autoRepeatKeys = true; // DEC private mode 8 (DECARM): keyboard auto-repeat. Tracked for DECRQM; repeat is OS-driven
     private bool _reverseWraparound; // DEC private mode 45: backspace past the left margin wraps to the previous line
     private string _answerbackString = string.Empty; // Reply to ENQ (0x05); empty by default
-    private bool _savedInsertMode;
-    private bool _savedOriginMode;
-    private bool _savedAutoWrapEnabled = true;
     private bool _useUtf8MouseEncoding;
     private bool _useSgrMouseEncoding;
     private bool _useUrxvtMouseEncoding;
-    private bool _mousePixelMode;
     private bool _screenReverse;
-    private TerminalMouseTrackingMode _mouseTrackingMode;
-    private TerminalCursorShape _cursorShape = TerminalCursorShape.Block;
-    private TerminalCharacterSet _g0CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _g1CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _savedG0CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _savedG1CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _g2CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _g3CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _savedG2CharacterSet = TerminalCharacterSet.Ascii;
-    private TerminalCharacterSet _savedG3CharacterSet = TerminalCharacterSet.Ascii;
+    private TerminalCharacterSet[] _characterSets = new TerminalCharacterSet[4]; // G0..G3
+    private CursorState _saved = CursorState.Initial;
     private TerminalHyperlink? _currentHyperlink;
-    private TerminalHyperlink? _savedHyperlink;
     private readonly TerminalHyperlinkRegistry _hyperlinks = new();
-    private string _windowTitle = string.Empty;
     private readonly ProgramStatusTable _programStatus = new();
-    private string _iconTitle = string.Empty;
     // XTWINOPS 22/23 window-title stack (vim / tmux save & restore the title around their session).
     private readonly Stack<string> _windowTitleStack = new();
     private ScreenState? _pendingSyntheticAlternateScreenBackup;
@@ -206,7 +170,6 @@ internal sealed partial class AnsiTerminalBuffer
     private bool _screenRenderCacheDirty = true;
     private bool _cachedRenderShowCursor;
     private int _cachedVisibleScreenRow = -1;
-    private int _kittyKeyboardFlags;
     private readonly Stack<int> _kittyKeyboardStack = new();
     private readonly Dictionary<string, string> _termcapOverrides = new(StringComparer.Ordinal);
     // Images kept for later a=p placements, capped by total decoded bytes so a program that
@@ -215,8 +178,6 @@ internal sealed partial class AnsiTerminalBuffer
     private readonly List<int> _kittyImageOrder = [];
     private long _kittyImageBytes;
     private KittyTransfer? _kittyTransfer;
-    private int _unknownCsiSequenceCount;
-    private int _unknownDcsSequenceCount;
 
     public event EventHandler<string>? InputSequenceGenerated;
     public event EventHandler<string>? ClipboardSetRequested;
@@ -292,28 +253,31 @@ internal sealed partial class AnsiTerminalBuffer
         ResetMargins();
     }
 
-    public string WindowTitle => _windowTitle;
-    public string IconTitle => _iconTitle;
-    public bool ApplicationCursorKeysEnabled => _applicationCursorKeys;
+    public string WindowTitle { get; private set; } = string.Empty;
+    public string IconTitle { get; private set; } = string.Empty;
+    public bool ApplicationCursorKeysEnabled { get; private set; }
 
     // DEC private modes 1036/1039: when disabled, Alt/Meta key input is sent without the ESC prefix.
-    public bool AltSendsEscape => _altSendsEscape;
-    public bool ApplicationKeypadEnabled => _applicationKeypad;
-    public bool AlternateScrollEnabled => _alternateScrollEnabled;
-    public bool BracketedPasteEnabled => _bracketedPasteEnabled;
-    public int ModifyOtherKeysLevel => _modifyOtherKeys;
+    public bool AltSendsEscape { get; private set; } = true;
+    public bool ApplicationKeypadEnabled { get; private set; }
+    public bool AlternateScrollEnabled { get; private set; }
+    public bool BracketedPasteEnabled { get; private set; }
+    public int ModifyOtherKeysLevel { get; private set; }
     public int CursorRow => _cursorRow;
     public int CursorColumn => Math.Clamp(_cursorColumn, 0, _columns - 1);
     internal bool WrapPendingForTests => _wrapPending;
-    public bool CursorBlinkEnabled => _cursorBlinkEnabled;
-    public TerminalCursorShape CursorShape => _cursorShape;
-    public bool CursorVisible => _cursorVisible;
-    public bool FocusReportingEnabled => _focusReportingEnabled;
+    public bool CursorBlinkEnabled { get; private set; } = true;
+    public TerminalCursorShape CursorShape { get; private set; }
+    public bool CursorVisible { get; private set; } = true;
+    public bool FocusReportingEnabled { get; private set; }
     public bool IsAlternateScreenActive => _primaryScreenBackup is not null;
-    public bool SynchronizedUpdateActive => _synchronizedUpdateActive;
-    public TerminalMouseEncoding MouseEncoding => ResolveMouseEncoding();
-    public TerminalMouseTrackingMode MouseTrackingMode => _mouseTrackingMode;
-    public bool MousePixelMode => _mousePixelMode;
+    public bool SynchronizedUpdateActive { get; private set; }
+    public TerminalMouseEncoding MouseEncoding =>
+        _useSgrMouseEncoding ? TerminalMouseEncoding.Sgr :
+        _useUrxvtMouseEncoding ? TerminalMouseEncoding.Urxvt :
+        _useUtf8MouseEncoding ? TerminalMouseEncoding.Utf8 : TerminalMouseEncoding.Default;
+    public TerminalMouseTrackingMode MouseTrackingMode { get; private set; }
+    public bool MousePixelMode { get; private set; }
     public int ScrollbackLineCount => _scrollback.Count;
     public int VisibleLineCount => GetLastRenderedScreenRow(showCursor: false) + 1;
 
@@ -322,13 +286,13 @@ internal sealed partial class AnsiTerminalBuffer
     /// This is intentionally a counter rather than a logging side effect so callers can
     /// inspect parser compatibility without enabling diagnostics globally.
     /// </summary>
-    public int UnknownCsiSequenceCount => _unknownCsiSequenceCount;
+    public int UnknownCsiSequenceCount { get; private set; }
 
     /// <summary>
     /// Number of DCS sequences whose introducer/type is not implemented. Sixel sequences are
     /// decoded separately and are not included.
     /// </summary>
-    public int UnknownDcsSequenceCount => _unknownDcsSequenceCount;
+    public int UnknownDcsSequenceCount { get; private set; }
 
     public TerminalColorTheme ColorTheme { get; private set; } = TerminalColorTheme.Default;
 
@@ -340,19 +304,15 @@ internal sealed partial class AnsiTerminalBuffer
         _defaultForeground = theme.Foreground;
         _defaultBackground = theme.Background;
         _cursorAccent = theme.Cursor;
-        _themeForeground = theme.Foreground;
-        _themeBackground = theme.Background;
-        _themeCursor = theme.Cursor;
-        CopyPalette(theme.AnsiPalette, _defaultAnsiPalette);
-        CopyPalette(theme.AnsiPalette, _ansiPalette);
+        ResetPalette();
         RebuildScrollbackRenderCache();
         InvalidateScreenRenderCache();
-        _renderCacheDirty = true;
     }
-    public int KittyKeyboardFlags => _kittyKeyboardFlags;
+
+    public int KittyKeyboardFlags { get; private set; }
 
     /// <summary>後回しにした履歴の折り返し直しが残っている（<see cref="CompleteHistoryReflow"/> で済ませる）。</summary>
-    internal bool IsHistoryReflowPending => _historyReflowPending;
+    internal bool IsHistoryReflowPending { get; private set; }
 
     public void Resize(short columns, short rows) => Resize(columns, rows, deferHistoryReflow: false);
 
@@ -376,19 +336,10 @@ internal sealed partial class AnsiTerminalBuffer
         Array.Copy(_tabStops, resizedTabStops, Math.Min(_tabStops.Length, resizedTabStops.Length));
         _tabStops = resizedTabStops;
 
-        if (_primaryScreenBackup is null)
-        {
-            ReflowPrimaryScreen(newColumns, newRows, deferHistoryReflow);
-        }
-        else
-        {
-            ResizeActiveScreen(newColumns, newRows);
-        }
+        ReflowScreen(newColumns, newRows, deferHistoryReflow);
 
         _columns = newColumns;
         _rows = newRows;
-        _savedCursorRow = Math.Clamp(_savedCursorRow, 0, _rows - 1);
-        _savedCursorColumn = Math.Clamp(_savedCursorColumn, 0, _columns - 1);
         ResetMargins();
         ResetScreenRenderCache();
     }
@@ -398,13 +349,13 @@ internal sealed partial class AnsiTerminalBuffer
     internal bool CompleteHistoryReflow()
     {
         // 代替画面の間は主画面ごと置いてあり、戻るときにまとめて折り返し直す。
-        if (!_historyReflowPending || _primaryScreenBackup is not null)
+        if (!IsHistoryReflowPending || _primaryScreenBackup is not null)
         {
             return false;
         }
 
         ReflowHistory(_columns, firstRow: 0, pushedRows: []);
-        _historyReflowPending = false;
+        IsHistoryReflowPending = false;
         _renderCacheDirty = true;
         return true;
     }
@@ -415,15 +366,8 @@ internal sealed partial class AnsiTerminalBuffer
     /// </summary>
     private void ReflowHistory(int columns, int firstRow, List<TerminalLine> pushedRows)
     {
-        List<TerminalLine> tail = [];
-        if (firstRow < _scrollback.Count)
-        {
-            tail = TerminalReflowCalculator.ReflowLinesWithWrapState(
-                _scrollback.GetRange(firstRow, _scrollback.Count - firstRow),
-                columns, -1, 0, out _, out _, -1, 0, out _, out _, out _, out _,
-                keepWidthOfUnchangedLines: true);
-        }
-
+        List<TerminalLine> tail = TerminalReflowCalculator.ReflowLines(
+            _scrollback.GetRange(firstRow, _scrollback.Count - firstRow), columns, [], out _, keepWidthOfUnchangedLines: true);
         tail.AddRange(pushedRows);
         int dropped = _screenStore.ReplaceScrollbackFrom(firstRow, tail);
 
@@ -450,119 +394,55 @@ internal sealed partial class AnsiTerminalBuffer
         return start;
     }
 
-    private void ReflowPrimaryScreen(int newColumns, int newRows, bool deferHistoryReflow)
+    private void ReflowScreen(int newColumns, int newRows, bool deferHistoryReflow)
     {
         // スクロールバックと画面は別々に折り返し直す。ConPTY の中の conhost が持っているのは画面の行だけで、
         // 幅を変えるとその行だけを折り返し直して上へ寄せる（画面から押し出した行は捨て、広げても戻さない）。
         // シェル（PSReadLine）はその画面を前提に位置を指定して描き直すので、こちらの画面も同じ行に同じ中身が
         // 無いといけない。以前は両方をつないで折り返し直し、末尾から画面の行数ぶんを切り出していたので、
         // 広げるとスクロールバックの行が画面へ戻って ConPTY の画面と縦にずれ、その後の描き直しが残骸になっていた。
-        bool cursorWrapPending = _wrapPending;
-        bool savedCursorWrapPending = _savedWrapPending;
-        int screenLineCount = Math.Max(_cursorRow + 1, FindLastVisibleScreenRow(showCursor: false) + 1);
-        var screenSource = new List<TerminalLine>(screenLineCount);
-        screenSource.AddRange(_screen.Take(screenLineCount));
-        List<TerminalLine> screenReflowed = TerminalReflowCalculator.ReflowLinesWithWrapState(
-            screenSource,
+        bool isPrimary = _primaryScreenBackup is null;
+        int screenLineCount = isPrimary ? Math.Max(_cursorRow, FindLastVisibleScreenRow(showCursor: false)) + 1 : _screen.Count;
+        List<TerminalLine> reflowed = TerminalReflowCalculator.ReflowLines(
+            _screen.GetRange(0, screenLineCount),
             newColumns,
-            _cursorRow,
-            _cursorColumn + (cursorWrapPending ? 1 : 0),
-            out int cursorRow,
-            out int cursorColumn,
-            _savedCursorRow,
-            _savedCursorColumn + (savedCursorWrapPending ? 1 : 0),
-            out int savedCursorRow,
-            out int savedCursorColumn,
-            out bool mappedCursorWrapPending,
-            out bool mappedSavedCursorWrapPending);
+            [
+                new(_cursorRow, _cursorColumn + (_wrapPending ? 1 : 0), _wrapPending),
+                new(_saved.Row, _saved.Column + (_saved.WrapPending ? 1 : 0), _saved.WrapPending),
+            ],
+            out TerminalGridPosition[] mapped);
 
-        // 中身が新しい行数に入りきらないときは、上の行を履歴へ押し出す（conhost も画面の上から捨てる）。
-        // カーソルの行は画面に残す。中身の下の空いた行は数えない。
-        int contentEnd = Math.Max(cursorRow + 1, FindLastContentRow(screenReflowed) + 1);
-        int shift = Math.Min(Math.Max(0, contentEnd - newRows), cursorRow);
+        int shift = 0;
+        if (isPrimary)
+        {
+            // 中身が新しい行数に入りきらないときは、上の行を履歴へ押し出す（conhost も画面の上から捨てる）。
+            // カーソルの行は画面に残す。中身の下の空いた行は数えない。
+            int contentEnd = Math.Max(mapped[0].Row, FindLastContentRow(reflowed)) + 1;
+            shift = Math.Min(Math.Max(0, contentEnd - newRows), mapped[0].Row);
 
-        // 高さだけが変わったのなら、折り返し直してある履歴はそのまま正しい。
-        int historyFrom = !_historyReflowPending && newColumns == _historyColumns
-            ? _scrollback.Count
-            : deferHistoryReflow ? FindHistoryTailStart(Math.Max(newRows, _rows)) : 0;
-        _historyReflowPending = historyFrom > 0 && (_historyReflowPending || newColumns != _historyColumns);
-        _historyColumns = newColumns;
-        ReflowHistory(newColumns, historyFrom, screenReflowed.GetRange(0, shift));
+            // 高さだけが変わったのなら、折り返し直してある履歴はそのまま正しい。
+            int historyFrom = !IsHistoryReflowPending && newColumns == _historyColumns
+                ? _scrollback.Count
+                : deferHistoryReflow ? FindHistoryTailStart(Math.Max(newRows, _rows)) : 0;
+            IsHistoryReflowPending = historyFrom > 0 && (IsHistoryReflowPending || newColumns != _historyColumns);
+            _historyColumns = newColumns;
+            ReflowHistory(newColumns, historyFrom, reflowed.GetRange(0, shift));
+        }
 
         // 上へ寄せる。ConPTY の中の conhost も自分の画面を折り返し直して上へ寄せ、シェル（PSReadLine）はその
         // 位置を前提に描き直す。こちらだけ下へ寄せると行がずれ、広げた後の入力やプロンプトが行の途中に出る。
-        List<TerminalLine> screen = CreateScreen(newRows, newColumns, TerminalStyle.Default);
-        int copiedRows = Math.Min(newRows, screenReflowed.Count - shift);
-        for (int row = 0; row < copiedRows; row++)
-        {
-            screen[row] = WithColumns(screenReflowed[shift + row], newColumns);
-        }
-
+        List<TerminalLine> screen = reflowed.GetRange(shift, Math.Min(newRows, reflowed.Count - shift));
+        screen.AddRange(TerminalScreenStore.CreateScreen(newRows - screen.Count, newColumns, TerminalStyle.Default));
         _screenStore.ReplaceScreen(screen);
 
-        _cursorRow = Math.Clamp(cursorRow - shift, 0, newRows - 1);
-        _cursorColumn = Math.Clamp(cursorColumn, 0, newColumns - 1);
-        _wrapPending = cursorWrapPending && _autoWrapEnabled && mappedCursorWrapPending;
-        _savedCursorRow = Math.Clamp(savedCursorRow - shift, 0, newRows - 1);
-        _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, newColumns - 1);
-        _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
-    }
+        (_cursorRow, _cursorColumn, _wrapPending) = Fit(mapped[0]);
+        (int savedRow, int savedColumn, bool savedWrapPending) = Fit(mapped[1]);
+        _saved = _saved with { Row = savedRow, Column = savedColumn, WrapPending = savedWrapPending };
 
-    private static TerminalLine WithColumns(TerminalLine line, int columns)
-    {
-        if (line.Cells.Length == columns)
-        {
-            return line;
-        }
-
-        var sized = new TerminalLine(columns, TerminalStyle.Default)
-        {
-            LineSize = line.LineSize,
-            WrittenAtUtcTicks = line.WrittenAtUtcTicks,
-        };
-        sized.CopyWrapFrom(line);
-        Array.Copy(line.Cells, sized.Cells, Math.Min(columns, line.Cells.Length));
-        if (line.HasImages)
-        {
-            sized.Images.AddRange(line.Images);
-        }
-
-        return sized;
-    }
-
-    private void ResizeActiveScreen(int newColumns, int newRows)
-    {
-        bool cursorWrapPending = _wrapPending;
-        bool savedCursorWrapPending = _savedWrapPending;
-        List<TerminalLine> reflowed = TerminalReflowCalculator.ReflowLinesWithWrapState(
-            _screen,
-            newColumns,
-            _cursorRow,
-            _cursorColumn + (cursorWrapPending ? 1 : 0),
-            out int cursorRow,
-            out int cursorColumn,
-            _savedCursorRow,
-            _savedCursorColumn + (savedCursorWrapPending ? 1 : 0),
-            out int savedCursorRow,
-            out int savedCursorColumn,
-            out bool mappedCursorWrapPending,
-            out bool mappedSavedCursorWrapPending);
-
-        List<TerminalLine> screen = CreateScreen(newRows, newColumns, TerminalStyle.Default);
-        int copyRows = Math.Min(newRows, reflowed.Count);
-        for (int row = 0; row < copyRows; row++)
-        {
-            screen[row] = reflowed[row];
-        }
-
-        _screenStore.ReplaceScreen(screen);
-
-        _cursorRow = Math.Clamp(cursorRow, 0, newRows - 1);
-        _cursorColumn = Math.Clamp(cursorColumn, 0, newColumns - 1);
-        _wrapPending = cursorWrapPending && _autoWrapEnabled && mappedCursorWrapPending;
-        _savedCursorRow = Math.Clamp(savedCursorRow, 0, newRows - 1);
-        _savedCursorColumn = Math.Clamp(savedCursorColumn, 0, newColumns - 1);
-        _savedWrapPending = savedCursorWrapPending && _autoWrapEnabled && mappedSavedCursorWrapPending;
+        TerminalGridPosition Fit(TerminalGridPosition position) => new(
+            Math.Clamp(position.Row - shift, 0, newRows - 1),
+            Math.Clamp(position.Column, 0, newColumns - 1),
+            position.WrapPending && _autoWrapEnabled);
     }
 
     private char? _heldHighSurrogate;
@@ -588,17 +468,21 @@ internal sealed partial class AnsiTerminalBuffer
         for (int index = 0; index < text.Length;)
         {
             // Bulk fast path: when the parser is in its default state and nothing about the
-            // current state can change how a printable ASCII character is placed, scan ahead with
-            // SIMD for a run of such characters and write them in one batch. This skips the
-            // per-character rune decode, width lookup, grapheme-cluster state machine, and per-cell
-            // string allocation that dominate CPU when a program streams plain text (e.g. cat).
+            // current state can change how a printable ASCII character is placed, scan ahead (SIMD)
+            // for a run of such characters and write them in one batch. This skips the
+            // per-character rune decode, width lookup and grapheme-cluster state machine that
+            // dominate CPU when a program streams plain text (e.g. cat).
             if (_parser.IsNormal && CanUseAsciiFastPath())
             {
-                int runLength = ScanPrintableAsciiRun(text.AsSpan(index));
-                if (runLength > 0)
+                int run = text.AsSpan(index).IndexOfAnyExceptInRange(' ', '~');
+                int end = run < 0 ? text.Length : index + run;
+                if (end > index)
                 {
-                    WritePrintableAsciiRun(text.AsSpan(index, runLength));
-                    index += runLength;
+                    for (; index < end; index++)
+                    {
+                        PutText(SingleCharText(text[index]), width: 1);
+                    }
+
                     continue;
                 }
             }
@@ -624,21 +508,6 @@ internal sealed partial class AnsiTerminalBuffer
         return _synchronizedUpdateEndedDuringProcess;
     }
 
-    private const char PrintableAsciiMin = ' ';
-    private const char PrintableAsciiMax = '~';
-    private static readonly string[] PrintableAsciiStrings = CreatePrintableAsciiStrings();
-
-    private static string[] CreatePrintableAsciiStrings()
-    {
-        var table = new string[PrintableAsciiMax - PrintableAsciiMin + 1];
-        for (int index = 0; index < table.Length; index++)
-        {
-            table[index] = ((char)(PrintableAsciiMin + index)).ToString();
-        }
-
-        return table;
-    }
-
     // True when a printable ASCII character would be placed identically by the bulk fast path and
     // the per-rune path. The fast path assumes the character maps to itself (ASCII charset), starts
     // a fresh cell, and does not continue a grapheme cluster.
@@ -646,73 +515,21 @@ internal sealed partial class AnsiTerminalBuffer
     // place identical output for the same single Process call.
     internal bool AsciiFastPathDisabled { get; set; }
 
-    private bool CanUseAsciiFastPath()
-    {
-        return !AsciiFastPathDisabled &&
-            _singleShift < 0 &&
-            GetActiveCharacterSet() == TerminalCharacterSet.Ascii &&
-            _pendingClusterText.Length == 0 &&
-            !EndsWithZeroWidthJoiner(_lastPrintedClusterText);
-    }
-
-    // Returns the number of leading UTF-16 units in <paramref name="text"/> that are printable ASCII
-    // (U+0020..U+007E). Each such unit is a standalone, width-1, non-combining cell. SIMD scans whole
-    // vectors at a time and falls back to a scalar loop for the tail and for the block that contains
-    // the first non-printable character.
-    private static int ScanPrintableAsciiRun(ReadOnlySpan<char> text)
-    {
-        int index = 0;
-        int length = text.Length;
-
-        if (SimdVector.IsHardwareAccelerated && length >= Vector<ushort>.Count)
-        {
-            ReadOnlySpan<ushort> units = MemoryMarshal.Cast<char, ushort>(text);
-            var lowerBound = new Vector<ushort>(PrintableAsciiMin);
-            var range = new Vector<ushort>((ushort)(PrintableAsciiMax - PrintableAsciiMin));
-            int limit = length - Vector<ushort>.Count;
-            while (index <= limit)
-            {
-                var block = new Vector<ushort>(units.Slice(index, Vector<ushort>.Count));
-                // (c - 0x20) <= (0x7E - 0x20) as an unsigned comparison: characters below 0x20 wrap
-                // to a large value and characters above 0x7E exceed the range, so both break the run.
-                if (SimdVector.GreaterThanAny(block - lowerBound, range))
-                {
-                    break;
-                }
-
-                index += Vector<ushort>.Count;
-            }
-        }
-
-        while (index < length)
-        {
-            if ((uint)(text[index] - PrintableAsciiMin) > (uint)(PrintableAsciiMax - PrintableAsciiMin))
-            {
-                break;
-            }
-
-            index++;
-        }
-
-        return index;
-    }
-
-    private void WritePrintableAsciiRun(ReadOnlySpan<char> run)
-    {
-        for (int index = 0; index < run.Length; index++)
-        {
-            PutText(PrintableAsciiStrings[run[index] - PrintableAsciiMin], width: 1);
-        }
-    }
+    private bool CanUseAsciiFastPath() =>
+        !AsciiFastPathDisabled &&
+        _singleShift < 0 &&
+        GetActiveCharacterSet() == TerminalCharacterSet.Ascii &&
+        _pendingClusterText.Length == 0 &&
+        !EndsWithZeroWidthJoiner(_lastPrintedClusterText);
 
     public bool ForceEndSynchronizedUpdate()
     {
-        if (!_synchronizedUpdateActive)
+        if (!SynchronizedUpdateActive)
         {
             return false;
         }
 
-        _synchronizedUpdateActive = false;
+        SynchronizedUpdateActive = false;
         _synchronizedUpdateEndedDuringProcess = false;
         return true;
     }
@@ -781,7 +598,7 @@ internal sealed partial class AnsiTerminalBuffer
 
         // 折り返し直しを待っている履歴の行は今の幅より長いことがある。その長さで横スクロールを出さない。
         return new TerminalRenderSnapshot(_combinedRenderCache,
-            _historyReflowPending ? _columns : int.MaxValue);
+            IsHistoryReflowPending ? _columns : int.MaxValue);
     }
 
     public void ClearScrollback()
@@ -789,7 +606,7 @@ internal sealed partial class AnsiTerminalBuffer
         _screenStore.ClearScrollback();
         _scrollbackRenderCache.Clear();
         _historyColumns = _columns;
-        _historyReflowPending = false;
+        IsHistoryReflowPending = false;
         _renderCacheDirty = true;
         _scrollbackCombinedCacheDirty = true;
     }
@@ -814,22 +631,38 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-    public string CreatePlainTextSnapshot()
+    public string CreatePlainTextSnapshot() => GetPlainTextForAbsoluteLineRange(0, int.MaxValue);
+
+    private TerminalLine LineAt(int absoluteLine) =>
+        absoluteLine < _scrollback.Count ? _scrollback[absoluteLine] : _screen[absoluteLine - _scrollback.Count];
+
+    private int TotalLineCount => _scrollback.Count + _screen.Count;
+
+    /// <summary>[<paramref name="startInclusive"/>, <paramref name="endExclusive"/>) を、画面の下の空いた行を除いた範囲に収める。</summary>
+    private (int Start, int End) ClampToContent(long startInclusive, int endExclusive)
     {
-        var builder = new StringBuilder();
-        bool isFirstLine = true;
-        foreach (TerminalLine line in _scrollback)
+        int total = _scrollback.Count + FindLastVisibleScreenRow(showCursor: false) + 1;
+        int start = (int)Math.Clamp(startInclusive, 0, total);
+        return (start, Math.Clamp(endExclusive, start, total));
+    }
+
+    /// <summary>その行に最初に文字が書かれた時刻（UTC の Ticks）。範囲外・不明は 0。</summary>
+    internal long GetLineWrittenAtTicks(int absoluteLine) =>
+        absoluteLine < 0 || absoluteLine >= TotalLineCount ? 0 : LineAt(absoluteLine).WrittenAtUtcTicks;
+
+    /// <summary>その時刻以降に書かれた最初の行（絶対行）。時刻の無い行は飛ばす。無ければ null。</summary>
+    internal int? FindFirstLineWrittenAtOrAfter(long utcTicks)
+    {
+        for (int absolute = 0; absolute < TotalLineCount; absolute++)
         {
-            AppendPlainTextLine(builder, line, ref isFirstLine);
+            long ticks = LineAt(absolute).WrittenAtUtcTicks;
+            if (ticks != 0 && ticks >= utcTicks)
+            {
+                return absolute;
+            }
         }
 
-        int lastScreenRow = FindLastVisibleScreenRow(showCursor: false);
-        for (int row = 0; row <= lastScreenRow; row++)
-        {
-            AppendPlainTextLine(builder, _screen[row], ref isFirstLine);
-        }
-
-        return builder.ToString();
+        return null;
     }
 
     /// <summary>
@@ -840,55 +673,11 @@ internal sealed partial class AnsiTerminalBuffer
     /// Absolute line indices are stable as output scrolls into the scrollback, which is
     /// why they can be recorded earlier (e.g. at an OSC 133 marker) and resolved later.
     /// </summary>
-    /// <summary>その行に最初に文字が書かれた時刻（UTC の Ticks）。範囲外・不明は 0。</summary>
-    internal long GetLineWrittenAtTicks(int absoluteLine)
-    {
-        int scrollbackCount = _scrollback.Count;
-        if (absoluteLine < 0 || absoluteLine >= scrollbackCount + _screen.Count)
-        {
-            return 0;
-        }
-
-        return (absoluteLine < scrollbackCount ? _scrollback[absoluteLine] : _screen[absoluteLine - scrollbackCount]).WrittenAtUtcTicks;
-    }
-
-    /// <summary>その時刻以降に書かれた最初の行（絶対行）。時刻の無い行は飛ばす。無ければ null。</summary>
-    internal int? FindFirstLineWrittenAtOrAfter(long utcTicks)
-    {
-        int scrollbackCount = _scrollback.Count;
-        int total = scrollbackCount + _screen.Count;
-        for (int absolute = 0; absolute < total; absolute++)
-        {
-            long ticks = (absolute < scrollbackCount ? _scrollback[absolute] : _screen[absolute - scrollbackCount]).WrittenAtUtcTicks;
-            if (ticks != 0 && ticks >= utcTicks)
-            {
-                return absolute;
-            }
-        }
-
-        return null;
-    }
-
     internal string GetPlainTextForAbsoluteLineRange(int startInclusive, int endExclusive)
     {
-        int scrollbackCount = _scrollback.Count;
-        // Mirror CreatePlainTextSnapshot: ignore the trailing blank screen rows so an
-        // unbounded end (int.MaxValue) does not pad the result with empty lines.
-        int totalLines = scrollbackCount + FindLastVisibleScreenRow(showCursor: false) + 1;
-        int start = Math.Clamp(startInclusive, 0, totalLines);
-        int end = Math.Clamp(endExclusive, start, totalLines);
-
-        var builder = new StringBuilder();
-        bool isFirstLine = true;
-        for (int absolute = start; absolute < end; absolute++)
-        {
-            TerminalLine line = absolute < scrollbackCount
-                ? _scrollback[absolute]
-                : _screen[absolute - scrollbackCount];
-            AppendPlainTextLine(builder, line, ref isFirstLine);
-        }
-
-        return builder.ToString();
+        (int start, int end) = ClampToContent(startInclusive, endExclusive);
+        return string.Join(Environment.NewLine, Enumerable.Range(start, end - start)
+            .Select(line => TerminalLineSnapshotBuilder.ExtractPlainText(LineAt(line)).TrimEnd()));
     }
 
     /// <summary>
@@ -899,9 +688,7 @@ internal sealed partial class AnsiTerminalBuffer
     /// </summary>
     internal string GetLogicalTextForAbsoluteLineRange(int startInclusive, int endExclusive)
     {
-        int totalLines = _scrollback.Count + FindLastVisibleScreenRow(showCursor: false) + 1;
-        int start = Math.Clamp(startInclusive, 0, totalLines);
-        int end = Math.Clamp(endExclusive, start, totalLines);
+        (int start, int end) = ClampToContent(startInclusive, endExclusive);
         return string.Join(Environment.NewLine, GetLogicalLines(start, end));
     }
 
@@ -931,32 +718,21 @@ internal sealed partial class AnsiTerminalBuffer
     /// </summary>
     internal List<string> GetLogicalLines(int startInclusive, int endExclusive)
     {
-        int scrollbackCount = _scrollback.Count;
-        int total = scrollbackCount + _screen.Count;
-        int start = Math.Clamp(startInclusive, 0, total);
-        int end = Math.Clamp(endExclusive, start, total);
-
+        int start = Math.Clamp(startInclusive, 0, TotalLineCount);
+        int end = Math.Clamp(endExclusive, start, TotalLineCount);
         var lines = new List<string>();
         var current = new StringBuilder();
-        bool open = false;
         for (int absolute = start; absolute < end; absolute++)
         {
-            TerminalLine line = absolute < scrollbackCount ? _scrollback[absolute] : _screen[absolute - scrollbackCount];
-            string text = ExtractLineText(line);
+            TerminalLine line = LineAt(absolute);
+            string text = TerminalLineSnapshotBuilder.ExtractPlainText(line);
             // A wrapped row is full to the edge, so its trailing spaces are real text of the logical line.
             current.Append(line.IsWrapped ? text : text.TrimEnd());
-            open = true;
-            if (!line.IsWrapped)
+            if (!line.IsWrapped || absolute == end - 1)
             {
-                lines.Add(current.ToString());
+                lines.Add(line.IsWrapped ? current.ToString().TrimEnd() : current.ToString());
                 current.Clear();
-                open = false;
             }
-        }
-
-        if (open)
-        {
-            lines.Add(current.ToString().TrimEnd());
         }
 
         return lines;
@@ -966,18 +742,9 @@ internal sealed partial class AnsiTerminalBuffer
     /// (a long prompt that wrapped starts on an earlier row than the one the cursor is on).</summary>
     internal int WrappedRunStart(int absoluteLine)
     {
-        int scrollbackCount = _scrollback.Count;
-        int line = Math.Clamp(absoluteLine, 0, scrollbackCount + _screen.Count - 1);
-        while (line > 0)
+        int line = Math.Clamp(absoluteLine, 0, TotalLineCount - 1);
+        while (line > 0 && LineAt(line - 1).IsWrapped)
         {
-            TerminalLine previous = line - 1 < scrollbackCount
-                ? _scrollback[line - 1]
-                : _screen[line - 1 - scrollbackCount];
-            if (!previous.IsWrapped)
-            {
-                break;
-            }
-
             line--;
         }
 
@@ -1000,16 +767,10 @@ internal sealed partial class AnsiTerminalBuffer
     /// the rows there that are not soft-wrapped into the next one.</summary>
     internal int CountHardLineBreaks(int startLine, int endExclusive)
     {
-        int scrollbackCount = _scrollback.Count;
-        int end = Math.Min(endExclusive, scrollbackCount + _screen.Count);
         int count = 0;
-        for (int line = Math.Max(0, startLine); line < end; line++)
+        for (int line = Math.Max(0, startLine); line < Math.Min(endExclusive, TotalLineCount); line++)
         {
-            TerminalLine row = line < scrollbackCount ? _scrollback[line] : _screen[line - scrollbackCount];
-            if (!row.IsWrapped)
-            {
-                count++;
-            }
+            count += LineAt(line).IsWrapped ? 0 : 1;
         }
 
         return count;
@@ -1019,21 +780,17 @@ internal sealed partial class AnsiTerminalBuffer
     /// evicted or the numbering was rebuilt since it was marked.</summary>
     internal bool TryResolveMark(TerminalLineMark mark, out int absoluteLine)
     {
-        absoluteLine = 0;
-        if (mark.Generation != _screenStore.NumberingGeneration)
-        {
-            return false;
-        }
-
-        long shifted = mark.AbsoluteLine - (_screenStore.EvictedLineCount - mark.EvictedLineCount);
-        if (shifted < 0)
-        {
-            return false;
-        }
-
-        absoluteLine = (int)shifted;
-        return true;
+        long shifted = ShiftedLine(mark) ?? -1;
+        absoluteLine = (int)Math.Max(0, shifted);
+        return shifted >= 0;
     }
+
+    /// <summary>The marked line in the current numbering: negative once it was evicted, null when the
+    /// numbering was rebuilt since.</summary>
+    private long? ShiftedLine(TerminalLineMark mark) =>
+        mark.Generation == _screenStore.NumberingGeneration
+            ? mark.AbsoluteLine - (_screenStore.EvictedLineCount - mark.EvictedLineCount)
+            : null;
 
     /// <summary>
     /// The plain-text lines from <paramref name="start"/> up to (not including) <paramref name="endExclusive"/>,
@@ -1046,24 +803,18 @@ internal sealed partial class AnsiTerminalBuffer
     {
         lines = [];
         headLost = false;
-        if (start.Generation != _screenStore.NumberingGeneration)
+        if (ShiftedLine(start) is not { } shifted)
         {
             return false;
         }
 
-        long shifted = start.AbsoluteLine - (_screenStore.EvictedLineCount - start.EvictedLineCount);
-        if (shifted < 0)
+        headLost = shifted < 0;
+        int first = (int)Math.Max(0, shifted);
+        if (endExclusive > first)
         {
-            headLost = true;
-            shifted = 0;
+            lines.AddRange(GetPlainTextForAbsoluteLineRange(first, endExclusive).Split(Environment.NewLine));
         }
 
-        if (endExclusive <= shifted)
-        {
-            return true;
-        }
-
-        lines.AddRange(GetPlainTextForAbsoluteLineRange((int)shifted, endExclusive).Split(Environment.NewLine));
         return true;
     }
 
@@ -1076,26 +827,15 @@ internal sealed partial class AnsiTerminalBuffer
         TerminalLineMark start, int endExclusive, out List<IReadOnlyList<Terminal.Tabs.TerminalOutputRun>> lines)
     {
         lines = [];
-        if (start.Generation != _screenStore.NumberingGeneration)
+        if (ShiftedLine(start) is not { } shifted)
         {
             return false;
         }
 
-        long shifted = Math.Max(0, start.AbsoluteLine - (_screenStore.EvictedLineCount - start.EvictedLineCount));
-        if (endExclusive <= shifted)
-        {
-            return true;
-        }
-
-        // Same clamping as GetPlainTextForAbsoluteLineRange, so the row counts match.
-        int scrollbackCount = _scrollback.Count;
-        int totalLines = scrollbackCount + FindLastVisibleScreenRow(showCursor: false) + 1;
-        int first = (int)Math.Clamp(shifted, 0, totalLines);
-        int end = Math.Clamp(endExclusive, first, totalLines);
+        (int first, int end) = ClampToContent(shifted, endExclusive);
         for (int absolute = first; absolute < end; absolute++)
         {
-            TerminalLine line = absolute < scrollbackCount ? _scrollback[absolute] : _screen[absolute - scrollbackCount];
-            lines.Add(StyledRuns(line));
+            lines.Add(StyledRuns(LineAt(absolute)));
         }
 
         return true;
@@ -1155,15 +895,7 @@ internal sealed partial class AnsiTerminalBuffer
         return runs;
     }
 
-    internal string GetScreenLineText(int row)
-    {
-        if (row < 0 || row >= _screen.Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(row));
-        }
-
-        return ExtractLineText(_screen[row]);
-    }
+    internal string GetScreenLineText(int row) => TerminalLineSnapshotBuilder.ExtractPlainText(_screen[row]);
 
     /// <summary>
     /// Cells taken by the glyph under the cursor: 2 on the lead cell of a wide glyph, else 1. The cursor
@@ -1192,31 +924,7 @@ internal sealed partial class AnsiTerminalBuffer
 
     internal string? GetCellHyperlink(int row, int column) => GetCellHyperlinkLink(row, column)?.Uri;
 
-    internal TerminalHyperlink? GetCellHyperlinkLink(int row, int column)
-    {
-        if (row < 0 || row >= _screen.Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(row));
-        }
-
-        if (column < 0 || column >= _screen[row].Cells.Length)
-        {
-            throw new ArgumentOutOfRangeException(nameof(column));
-        }
-
-        return _screen[row].Cells[column].Hyperlink;
-    }
-
-    private static List<TerminalLine> CreateScreen(int rows, int columns, TerminalStyle blankStyle)
-    {
-        var screen = new List<TerminalLine>(rows);
-        for (int row = 0; row < rows; row++)
-        {
-            screen.Add(new TerminalLine(columns, blankStyle));
-        }
-
-        return screen;
-    }
+    internal TerminalHyperlink? GetCellHyperlinkLink(int row, int column) => _screen[row].Cells[column].Hyperlink;
 
     internal static SolidColorBrush GetBrush(Color color)
     {
@@ -1250,11 +958,6 @@ internal sealed partial class AnsiTerminalBuffer
         _rightMargin = _columns - 1;
     }
 
-    private void ResetTabStops()
-    {
-        _tabStops = CreateDefaultTabStops(_columns);
-    }
-
     private void InvalidateScreenRenderCache()
     {
         _screenRenderCacheDirty = true;
@@ -1270,17 +973,11 @@ internal sealed partial class AnsiTerminalBuffer
 
     private void RebuildScreenRenderCache(bool showCursor)
     {
-        if (_screenRenderCache.Length != _rows)
-        {
-            _screenRenderCache = new TerminalRenderLineSnapshot[_rows];
-        }
-
         for (int row = 0; row < _rows; row++)
         {
-            int cursorColumn = showCursor && _cursorVisible && row == _cursorRow ? _cursorColumn : -1;
-            _screenRenderCache[row] = cursorColumn < 0
-                ? CreateScreenSnapshot(_screen[row])
-                : CreateLineSnapshot(_screen[row], cursorColumn, showCursor);
+            _screenRenderCache[row] = showCursor && CursorVisible && row == _cursorRow
+                ? CreateLineSnapshot(_screen[row], _cursorColumn, showCursor)
+                : CreateScreenSnapshot(_screen[row]);
         }
 
         _screenRenderCacheDirty = false;
@@ -1289,267 +986,156 @@ internal sealed partial class AnsiTerminalBuffer
     private void ResetTerminal()
     {
         IsReplaying = false;
+        SoftResetTerminal();
         ClearScrollback();
-        _screenStore.ReplaceScreen(CreateScreen(_rows, _columns, TerminalStyle.Default));
+        ReplaceScreenWithBlank();
         _primaryScreenBackup = null;
         _clearedScreenScrollbackAppended = 0;
         _clearedScreenScrollbackCount = 0;
-        _screenStore.ResetAlternateState();
         ResetKittyImages();
-        _cursorRow = 0;
-        _cursorColumn = 0;
-        _wrapPending = false;
-        _savedCursorRow = 0;
-        _savedCursorColumn = 0;
-        _savedWrapPending = false;
-        _currentStyle = TerminalStyle.Default;
-        _savedStyle = TerminalStyle.Default;
-        _cursorVisible = true;
-        _cursorBlinkEnabled = true;
-        _cursorShape = TerminalCursorShape.Block;
-        _applicationCursorKeys = false;
-        _applicationKeypad = false;
-        _insertMode = false;
-        _originMode = false;
-        _autoWrapEnabled = true;
-        _alternateScrollEnabled = false;
-        _bracketedPasteEnabled = false;
-        _focusReportingEnabled = false;
-        _modifyOtherKeys = 0;
-        _glLevel = 0;
-        _savedGlLevel = 0;
-        _singleShift = -1;
-        _lineFeedNewlineMode = false;
-        _altSendsEscape = true;
+        PlaceCursor(CursorState.Initial);
+        _saved = CursorState.Initial;
+        AltSendsEscape = true;
         _eightBitInput = false;
         _autoRepeatKeys = true;
         _reverseWraparound = false;
-        _savedInsertMode = false;
-        _savedOriginMode = false;
-        _savedAutoWrapEnabled = true;
-        _useUtf8MouseEncoding = false;
-        _useSgrMouseEncoding = false;
-        _useUrxvtMouseEncoding = false;
-        _mousePixelMode = false;
-        _screenReverse = false;
-        _mouseTrackingMode = TerminalMouseTrackingMode.Off;
-        _synchronizedUpdateActive = false;
-        _leftRightMarginEnabled = false;
         _syntheticAlternateScreenActive = false;
         _syntheticAlternateScreenEntryTitle = string.Empty;
-        _savedPrivateModes.Clear();
-        _g0CharacterSet = TerminalCharacterSet.Ascii;
-        _g1CharacterSet = TerminalCharacterSet.Ascii;
-        _g2CharacterSet = TerminalCharacterSet.Ascii;
-        _g3CharacterSet = TerminalCharacterSet.Ascii;
-        _savedG0CharacterSet = TerminalCharacterSet.Ascii;
-        _savedG1CharacterSet = TerminalCharacterSet.Ascii;
-        _savedG2CharacterSet = TerminalCharacterSet.Ascii;
-        _savedG3CharacterSet = TerminalCharacterSet.Ascii;
-        _currentHyperlink = null;
-        _savedHyperlink = null;
         _hyperlinks.Clear();
-        _pendingSyntheticAlternateScreenBackup = null;
-        _screenStore.ClearPendingPrimaryScreen();
-        _windowTitle = string.Empty;
-        _iconTitle = string.Empty;
+        WindowTitle = string.Empty;
+        IconTitle = string.Empty;
         _windowTitleStack.Clear();
         _lastPrintedClusterText = string.Empty;
         _lastPrintedClusterWidth = 0;
         ClearPendingCluster();
         _parser.Reset();
-        Array.Copy(_defaultAnsiPalette, _ansiPalette, _defaultAnsiPalette.Length);
-        _kittyKeyboardFlags = 0;
-        _kittyKeyboardStack.Clear();
-        ResetTabStops();
-        ResetMargins();
+        ResetPalette();
+        _tabStops = CreateDefaultTabStops(_columns);
         ResetScreenRenderCache();
     }
+
+    private void ResetPalette() => ColorTheme.AnsiPalette.ToArray().CopyTo(_ansiPalette, 0);
 
     private void ProcessControl(char ch)
     {
         switch (ch)
         {
-            case '\u0005':
-                EmitInputSequence(_answerbackString);
-                break;
-            case '\u0007':
-                BellReceived?.Invoke(this, EventArgs.Empty);
-                break;
-            case '\u000E':
-                _glLevel = 1;
-                break;
-            case '\u000F':
-                _glLevel = 0;
-                break;
-            case '\u008E':
-                _singleShift = 2;
-                break;
-            case '\u008F':
-                _singleShift = 3;
-                break;
-            case '\u0084':
-                ClearWrapPending();
-                MoveDownAndScrollIfNeeded();
-                break;
-            case '\u0085':
-                ClearWrapPending();
-                MoveDownAndScrollIfNeeded();
-                _cursorColumn = 0;
-                break;
-            case '\u0088':
-                SetTabStopAtCursor();
-                break;
-            case '\u008D':
-                ClearWrapPending();
-                ReverseIndex();
+            case '\u0005': EmitInputSequence(_answerbackString); break;
+            case '\u0007': BellReceived?.Invoke(this, EventArgs.Empty); break;
+            case '\u000E': _glLevel = 1; break;
+            case '\u000F': _glLevel = 0; break;
+            // The 8-bit C1 controls are the 7-bit ESC forms, 0x40 higher.
+            case '\u0084' or '\u0085' or '\u0088' or '\u008D' or '\u008E' or '\u008F':
+                ProcessEscapeCommand((char)(ch - 0x40));
                 break;
             case '\r':
-                ClearWrapPending();
+                _wrapPending = false;
                 _cursorColumn = 0;
                 break;
-            case '\n':
-            case '\u000b':
-            case '\u000c':
-                ClearWrapPending();
-                LineFeed();
+            case '\n' or '\u000b' or '\u000c':
+                _wrapPending = false;
+                MoveDownAndScrollIfNeeded();
+                if (_lineFeedNewlineMode)
+                {
+                    _cursorColumn = 0;
+                }
+
                 break;
             case '\b':
-                ClearWrapPending();
+                _wrapPending = false;
                 Backspace();
                 break;
             case '\t':
-                ClearWrapPending();
-                _cursorColumn = FindNextTabStop(_cursorColumn);
+                _wrapPending = false;
+                MoveByTabStops(1, step: 1);
                 break;
         }
     }
 
-    private void ClearWrapPending() => _wrapPending = false;
-
     private void Backspace()
     {
-        ClearWrapPending();
-        int leftBound = _leftRightMarginEnabled ? _leftMargin : 0;
-        if (_cursorColumn > leftBound)
+        if (_cursorColumn > LeftLimit)
         {
             _cursorColumn--;
-            return;
         }
-
         // DEC private mode 45: backspacing past the left edge wraps to the end of the previous line.
-        if (_reverseWraparound && _cursorRow > GetTopRowLimit())
+        else if (_reverseWraparound && _cursorRow > TopLimit)
         {
             _cursorRow--;
-            _cursorColumn = _leftRightMarginEnabled ? _rightMargin : _columns - 1;
-            return;
+            _cursorColumn = RightLimit;
         }
-
-        _cursorColumn = leftBound;
+        else
+        {
+            _cursorColumn = LeftLimit;
+        }
     }
+
+    // The cells a cursor move or a column edit may reach: the left/right margins when DECLRMM is on,
+    // the scroll region's rows in origin mode.
+    private int LeftLimit => _leftRightMarginEnabled ? _leftMargin : 0;
+    private int RightLimit => _leftRightMarginEnabled ? _rightMargin : _columns - 1;
+    private int TopLimit => _originMode ? _scrollTop : 0;
+    private int BottomLimit => _originMode ? _scrollBottom : _rows - 1;
 
     private void ProcessRune(Rune rune)
     {
         Rune mappedRune = MapActiveRune(rune);
-        if (_singleShift >= 0)
-        {
-            _singleShift = -1;
-        }
-
-        int width = UnicodeWidth.GetWidth(mappedRune);
-        if (width <= 0)
+        _singleShift = -1;
+        if (UnicodeWidth.GetWidth(mappedRune) <= 0)
         {
             AppendClusterExtension(mappedRune);
             return;
         }
 
-        if (_pendingClusterText.Length == 0)
+        if (_pendingClusterText.Length > 0)
         {
-            if (TryExtendPreviousCluster(mappedRune))
+            if (ShouldAppendToPendingCluster(mappedRune))
             {
+                AppendPendingClusterRune(mappedRune);
                 return;
             }
 
-            StartPendingCluster(mappedRune);
-            return;
+            FlushPendingCluster();
         }
 
-        if (ShouldAppendToPendingCluster(mappedRune))
+        if (!TryExtendPreviousCluster(mappedRune))
         {
             AppendPendingClusterRune(mappedRune);
-            return;
         }
-
-        FlushPendingCluster();
-        if (TryExtendPreviousCluster(mappedRune))
-        {
-            return;
-        }
-
-        StartPendingCluster(mappedRune);
     }
 
     private void ProcessEscapeCommand(char ch)
     {
         if (!KeepsDeferredWrap(ch))
         {
-            ClearWrapPending();
+            _wrapPending = false;
         }
 
         switch (ch)
         {
-            case 'n':
-                _glLevel = 2;
-                break;
-            case 'o':
-                _glLevel = 3;
-                break;
-            case 'N':
-                _singleShift = 2;
-                break;
-            case 'O':
-                _singleShift = 3;
-                break;
-            case '7':
-                SaveCursorState();
-                break;
-            case '8':
-                RestoreCursorState();
-                break;
-            case 'D':
-                MoveDownAndScrollIfNeeded();
-                break;
+            case 'n': _glLevel = 2; break;
+            case 'o': _glLevel = 3; break;
+            case 'N': _singleShift = 2; break;
+            case 'O': _singleShift = 3; break;
+            case '7': SaveCursorState(); break;
+            case '8': RestoreCursorState(); break;
+            case 'D': MoveDownAndScrollIfNeeded(); break;
             case 'E':
                 MoveDownAndScrollIfNeeded();
                 _cursorColumn = 0;
                 break;
-            case 'M':
-                ReverseIndex();
-                break;
-            case 'H':
-                SetTabStopAtCursor();
-                break;
-            case '=':
-                _applicationKeypad = true;
-                break;
-            case '>':
-                _applicationKeypad = false;
-                break;
-            case 'c':
-                ResetTerminal();
-                break;
-            case 'Z':
-                // DECID is the 7-bit alias for the primary device attributes query.
-                DispatchDeviceAttributes(isPrivate: true, isSecondary: false);
-                break;
+            case 'M': ReverseIndex(); break;
+            case 'H': SetTabStopAtCursor(true); break;
+            case '=': ApplicationKeypadEnabled = true; break;
+            case '>': ApplicationKeypadEnabled = false; break;
+            case 'c': ResetTerminal(); break;
+            // DECID is the 7-bit alias for the primary device attributes query.
+            case 'Z': DispatchDeviceAttributes(isSecondary: false); break;
         }
     }
 
     /// <summary>
-    /// The same rule as the CSI overload, for the single-character escapes. The C1 controls these
-    /// are the 7-bit spelling of already behave this way - U+0088 (HTS) and U+008E / U+008F
-    /// (SS2/SS3) leave the flag alone in <see cref="ProcessControl"/> - so clearing it
-    /// here made the two spellings of one control disagree.
+    /// The same rule as the CSI overload, for the single-character escapes and the C1 controls they spell.
     /// </summary>
     private static bool KeepsDeferredWrap(char escapeCommand) => escapeCommand switch
     {
@@ -1562,183 +1148,106 @@ internal sealed partial class AnsiTerminalBuffer
         _ => false
     };
 
-    private void ProcessCharsetDesignation(int target, char ch)
-    {
-        TerminalCharacterSet characterSet = ch switch
-        {
-            '0' => TerminalCharacterSet.DecSpecialGraphics,
-            _ => TerminalCharacterSet.Ascii
-        };
-
-        switch (target)
-        {
-            case 0:
-                _g0CharacterSet = characterSet;
-                break;
-            case 1:
-                _g1CharacterSet = characterSet;
-                break;
-            case 2:
-                _g2CharacterSet = characterSet;
-                break;
-            case 3:
-                _g3CharacterSet = characterSet;
-                break;
-        }
-    }
+    private void ProcessCharsetDesignation(int target, char ch) =>
+        _characterSets[target] = ch == '0' ? TerminalCharacterSet.DecSpecialGraphics : TerminalCharacterSet.Ascii;
 
     private void ProcessDecLineSize(char ch)
     {
-        ClearWrapPending();
+        _wrapPending = false;
         // ESC # <ch>: DEC line-size / alignment controls.
         // ESC # 8 = DECALN: fill the entire screen with 'E' in the default rendition and home the cursor.
         // ESC # 3/4/5/6 = DECDHL/DECDWL/DECSWL double-height/width lines.
-        if (ch == '8')
+        switch (ch)
         {
-            FillScreenForAlignment();
-            return;
+            case '8':
+                _screenStore.FillAlignment();
+                _cursorRow = 0;
+                _cursorColumn = 0;
+                break;
+            case '3': _screen[_cursorRow].LineSize = TerminalLineSize.DoubleHeightTop; break;
+            case '4': _screen[_cursorRow].LineSize = TerminalLineSize.DoubleHeightBottom; break;
+            case '5': _screen[_cursorRow].LineSize = TerminalLineSize.SingleWidth; break;
+            case '6': _screen[_cursorRow].LineSize = TerminalLineSize.DoubleWidth; break;
         }
-
-        TerminalLineSize? lineSize = ch switch
-        {
-            '3' => TerminalLineSize.DoubleHeightTop,
-            '4' => TerminalLineSize.DoubleHeightBottom,
-            '5' => TerminalLineSize.SingleWidth,
-            '6' => TerminalLineSize.DoubleWidth,
-            _ => null
-        };
-        if (lineSize.HasValue)
-        {
-            _screen[_cursorRow].LineSize = lineSize.Value;
-            InvalidateScreenRenderCache();
-        }
-    }
-
-    private void FillScreenForAlignment()
-    {
-        _screenStore.FillAlignment();
-        _cursorRow = 0;
-        _cursorColumn = 0;
-        _wrapPending = false;
-        InvalidateScreenRenderCache();
     }
 
     private void DispatchDcs(string content)
     {
         DcsCommand command = DcsDecoder.Decode(content);
-        if (command.Kind == DcsCommandKind.Decrqss)
+        switch (command.Kind)
         {
-            string? status = command.RequestToken switch
-            {
-                " q" => $"{GetCursorStyleParameter()} q", // DECSCUSR
-                "m" => SerializeCurrentSgr(),              // SGR
-                "r" => $"{_scrollTop + 1};{_scrollBottom + 1}r", // DECSTBM
-                "s" => $"{_leftMargin + 1};{_rightMargin + 1}s", // DECSLRM
-                "\"p" => "62;1\"p",                    // DECSCL: VT220, 7-bit controls
-                "\"q" => $"{GetCharacterProtectionParameter()}\"q", // DECSCA
-                "t" => $"{_rows}t",                       // DECSLPP
-                "$|" => $"{_columns}$|",                  // DECSCPP
-                "*|" => $"{_rows}*|",                     // DECSNLS
-                ">4m" => $">4;{_modifyOtherKeys}m",       // XTQMODKEYS for modifyOtherKeys
-                _ => null
-            };
-
-            EmitInputSequence(status is null
-                ? "P0$r\\"
-                : $"P1$r{status}\\");
-
-            return;
-        }
-
-        if (command.Kind == DcsCommandKind.XtGetTcap)
-        {
-            DispatchXtGetTcap(command.Payload!);
-            return;
-        }
-
-        if (command.Kind == DcsCommandKind.XtSetTcap)
-        {
-            DispatchXtSetTcap(command.Payload!);
-            return;
-        }
-
-        if (command.Kind == DcsCommandKind.Sixel)
-        {
-            if (command.Payload is null)
-            {
-                return;
-            }
-
-            bool decoded = SixelDecoder.TryDecode(
-                command.Payload, command.Parameters, out byte[] pixels, out int width, out int height, out SixelPlacement placement);
-            if (decoded)
-            {
-                AddImage(new TerminalImage(
-                    pixels, TerminalImageDataKind.Bgra32, "image/bgra32", width, height,
-                    _cursorColumn, null, null, null, null, true)
+            case DcsCommandKind.Decrqss:
+                string? status = command.RequestToken switch
                 {
-                    ScaledWidthCells = placement.WidthCells,
-                    ScaledHeightCells = placement.HeightCells,
-                    Protocol = "sixel",
-                });
-            }
+                    " q" => $"{GetCursorStyleParameter()} q", // DECSCUSR
+                    "m" => SerializeCurrentSgr(),              // SGR
+                    "r" => $"{_scrollTop + 1};{_scrollBottom + 1}r", // DECSTBM
+                    "s" => $"{_leftMargin + 1};{_rightMargin + 1}s", // DECSLRM
+                    "\"p" => "62;1\"p",                    // DECSCL: VT220, 7-bit controls
+                    "\"q" => $"{(_currentStyle.Protected ? 1 : 0)}\"q", // DECSCA
+                    "t" => $"{_rows}t",                       // DECSLPP
+                    "$|" => $"{_columns}$|",                  // DECSCPP
+                    "*|" => $"{_rows}*|",                     // DECSNLS
+                    ">4m" => $">4;{ModifyOtherKeysLevel}m",   // XTQMODKEYS for modifyOtherKeys
+                    _ => null
+                };
+                EmitInputSequence(status is null ? "\u001bP0$r\u001b\\" : $"\u001bP1$r{status}\u001b\\");
+                break;
+            case DcsCommandKind.XtGetTcap:
+                DispatchXtGetTcap(command.Payload!);
+                break;
+            case DcsCommandKind.XtSetTcap:
+                DispatchXtSetTcap(command.Payload!);
+                break;
+            case DcsCommandKind.Sixel:
+                DispatchSixel(command);
+                break;
+            default:
+                UnknownDcsSequenceCount++;
+                break;
+        }
+    }
 
-            // Sixel is the one image sequence ConPTY understands: it moves its own cursor past the
-            // picture and sends us nothing for it. Move ours the same rows (column stays) to stay in
-            // lockstep — unlike iTerm2/Kitty, which ConPTY passes through without looking at.
-            for (int row = 0; row < Math.Min(placement.CursorRows, _rows * 4); row++)
+    private void DispatchSixel(DcsCommand command)
+    {
+        if (SixelDecoder.TryDecode(
+                command.Payload!, command.Parameters, out byte[] pixels, out int width, out int height, out SixelPlacement placement))
+        {
+            AddImage(new TerminalImage(
+                pixels, TerminalImageDataKind.Bgra32, "image/bgra32", width, height,
+                _cursorColumn, null, null, null, null, true)
             {
-                MoveDownAndScrollIfNeeded();
-            }
-
-            return;
+                ScaledWidthCells = placement.WidthCells,
+                ScaledHeightCells = placement.HeightCells,
+                Protocol = "sixel",
+            });
         }
 
-        _unknownDcsSequenceCount++;
+        // Sixel is the one image sequence ConPTY understands: it moves its own cursor past the
+        // picture and sends us nothing for it. Move ours the same rows (column stays) to stay in
+        // lockstep — unlike iTerm2/Kitty, which ConPTY passes through without looking at.
+        for (int row = 0; row < Math.Min(placement.CursorRows, _rows * 4); row++)
+        {
+            MoveDownAndScrollIfNeeded();
+        }
     }
 
     private void DispatchXtGetTcap(string encodedNames)
     {
-        var pairs = new List<string>();
-        foreach (string encodedName in encodedNames.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!TryDecodeHex(encodedName, out string name))
-            {
-                break;
-            }
-
-            string? value = GetTermcapValue(name);
-            if (value is null)
-            {
-                break;
-            }
-
-            pairs.Add($"{encodedName}={EncodeHex(value)}");
-        }
-
-        if (pairs.Count == 0)
-        {
-            EmitInputSequence("P0+r\\");
-            return;
-        }
-
-        EmitInputSequence($"P1+r{string.Join(';', pairs)}\\");
+        IEnumerable<string> pairs = encodedNames.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(name => (Name: name, Value: TryDecodeHex(name, out string decoded) ? GetTermcapValue(decoded) : null))
+            .TakeWhile(pair => pair.Value is not null)
+            .Select(pair => $"{pair.Name}={Convert.ToHexString(Encoding.UTF8.GetBytes(pair.Value!))}");
+        string reply = string.Join(';', pairs);
+        EmitInputSequence(reply.Length == 0 ? "\u001bP0+r\u001b\\" : $"\u001bP1+r{reply}\u001b\\");
     }
 
     private void DispatchXtSetTcap(string encodedValue)
     {
-        if (!TryDecodeHex(encodedValue, out string decoded))
+        if (TryDecodeHex(encodedValue, out string decoded) && decoded.IndexOf('=') is > 0 and int separator)
         {
-            return;
+            _termcapOverrides[decoded[..separator]] = decoded[(separator + 1)..];
         }
-
-        int separator = decoded.IndexOf('=');
-        if (separator <= 0)
-        {
-            return;
-        }
-
-        _termcapOverrides[decoded[..separator]] = decoded[(separator + 1)..];
     }
 
     private string? GetTermcapValue(string name)
@@ -1798,58 +1307,13 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-    private static string EncodeHex(string value)
-    {
-        return Convert.ToHexString(Encoding.UTF8.GetBytes(value));
-    }
-
     private string SerializeCurrentSgr()
     {
-        if (_currentStyle == TerminalStyle.Default)
-        {
-            return "0m";
-        }
-
         // Start with a reset so the response describes the complete rendition rather than a delta.
         // Color origin (ANSI/256/RGB) is not retained in TerminalStyle, so emit exact RGB values.
-        var parameters = new List<string> { "0" };
-        if (_currentStyle.Bold) parameters.Add("1");
-        if (_currentStyle.Dim) parameters.Add("2");
-        if (_currentStyle.Italic) parameters.Add("3");
-        if (_currentStyle.UnderlineStyle != UnderlineStyle.None)
-        {
-            parameters.Add(_currentStyle.UnderlineStyle switch
-            {
-                UnderlineStyle.Single => "4",
-                UnderlineStyle.Double => "4:2",
-                UnderlineStyle.Curly => "4:3",
-                UnderlineStyle.Dotted => "4:4",
-                UnderlineStyle.Dashed => "4:5",
-                _ => "4"
-            });
-        }
-
-        if (_currentStyle.Blink) parameters.Add("5");
-        if (_currentStyle.Inverse) parameters.Add("7");
-        if (_currentStyle.Invisible) parameters.Add("8");
-        if (_currentStyle.Strikethrough) parameters.Add("9");
-        if (_currentStyle.Overline) parameters.Add("53");
-        if (_currentStyle.Foreground is Color foreground)
-        {
-            parameters.Add($"38;2;{foreground.R};{foreground.G};{foreground.B}");
-        }
-
-        if (_currentStyle.Background is Color background)
-        {
-            parameters.Add($"48;2;{background.R};{background.G};{background.B}");
-        }
-
-        if (_currentStyle.UnderlineColor is Color underline)
-        {
-            parameters.Add($"58;2;{underline.R};{underline.G};{underline.B}");
-        }
-
-        return $"{string.Join(';', parameters)}m";
+        var output = new StringBuilder("0");
+        AppendSgrParameters(output, _currentStyle, palette: null);
+        return output.Append('m').ToString();
     }
 
     /// <summary>行の時刻の出どころ（テストで差し替える）。</summary>
@@ -1858,163 +1322,81 @@ internal sealed partial class AnsiTerminalBuffer
     /// <summary>行に最初の文字が書かれた時刻を付ける。再生（再接続）の中は、送り手が書いた元の時刻（<see cref="_replayLineTicks"/>）。</summary>
     private void StampLineWritten(TerminalLine line)
     {
-        if (line.WrittenAtUtcTicks != 0)
+        if (line.WrittenAtUtcTicks == 0)
         {
-            return;
+            line.WrittenAtUtcTicks = IsReplaying ? _replayLineTicks : UtcTicksProvider();
         }
-
-        line.WrittenAtUtcTicks = IsReplaying ? _replayLineTicks : UtcTicksProvider();
     }
 
-    private void RaiseDesktopNotification(TerminalDesktopNotification notification)
+    private void RaiseDesktopNotification(TerminalDesktopNotification? notification)
     {
-        if (IsReplaying)
+        if (notification is not null && !IsReplaying)
         {
-            return;
+            NotificationRequested?.Invoke(this, notification.DisplayText);
+            DesktopNotificationRequested?.Invoke(this, notification);
         }
-
-        NotificationRequested?.Invoke(this, notification.DisplayText);
-        DesktopNotificationRequested?.Invoke(this, notification);
     }
 
     private void DispatchOsc(string content)
     {
-        OscCommand oscCommand = OscDecoder.Decode(content);
-        string command = oscCommand.Command;
-        string value = oscCommand.Value;
-        if (command.Length == 0)
+        (string command, string value) = OscDecoder.Decode(content);
+        switch (command)
         {
-            return;
-        }
-
-        if (command is "0" or "1" or "2")
-        {
-            if (command is "0" or "2")
-            {
-                string previousTitle = _windowTitle;
-                _windowTitle = value;
-                UpdateSyntheticAlternateScreenFromTitle(previousTitle, value);
-            }
-
-            if (command is "0" or "1")
-            {
-                _iconTitle = value;
-            }
-
-            return;
-        }
-
-        if (command == VtParser.ReplayOscCommand)
-        {
-            DispatchReplayOsc(value);
-            return;
-        }
-
-        if (command == "8")
-        {
-            DispatchOscHyperlink(value);
-            return;
-        }
-
-        if (command is "10" or "11" or "12")
-        {
-            DispatchOscDynamicColor(command, value);
-            return;
-        }
-
-        if (command is "110" or "111" or "112")
-        {
-            DispatchOscDynamicColorReset(command);
-            return;
-        }
-
-        if (command == "9")
-        {
-            // ConEmu OSC 9;4 はタスクバー進捗、9;9 は作業フォルダー。それ以外の OSC 9 はデスクトップ通知。
-            // Windows Terminal と同じく "4;" / "9;" プレフィックスで判別する。
-            if (value == "4" || value.StartsWith("4;", StringComparison.Ordinal))
-            {
-                DispatchOscTaskbarProgress(value);
-                return;
-            }
-
-            // 9;9 は OSC 7 と同じく作業フォルダーの変化として流す。読めないパスでも通知にはしない。
-            if (OscDecoder.TryDecodeConEmuCurrentDirectory(value, out string conEmuDirectory, out bool isConEmuDirectory))
-            {
-                CurrentDirectoryChanged?.Invoke(this, conEmuDirectory);
-                return;
-            }
-
-            if (isConEmuDirectory)
-            {
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(value))
-            {
-                if (TerminalDesktopNotification.Create(null, value) is { } notification)
+            case "0":
+                SetWindowTitle(value);
+                IconTitle = value;
+                break;
+            case "1": IconTitle = value; break;
+            case "2": SetWindowTitle(value); break;
+            case VtParser.ReplayOscCommand: DispatchReplayOsc(value); break;
+            case "4": DispatchOscPaletteChange(value); break;
+            case "7":
+                if (OscDecoder.TryDecodeCurrentDirectory(value, out string localPath))
                 {
-                    RaiseDesktopNotification(notification);
+                    CurrentDirectoryChanged?.Invoke(this, localPath);
                 }
-            }
 
-            return;
-        }
-
-        if (command == "7501")
-        {
-            DispatchOscProgramStatus(value);
-            return;
-        }
-
-        if (command == "777")
-        {
+                break;
+            case "8": DispatchOscHyperlink(value); break;
+            case "9": DispatchOscConEmu(value); break;
+            case "10" or "11" or "12": DispatchOscDynamicColor(command, value); break;
+            case "52": DispatchOscClipboard(value); break;
+            case "104": DispatchOscPaletteReset(value); break;
+            case "110" or "111" or "112": DispatchOscDynamicColorReset(command); break;
+            case "133" or "633": DispatchOscShellIntegration(value); break;
             // urxvt の OSC 777;notify;<題>;<本文>（Windows Terminal 1.26 も対応）。notify 以外の副命令は無視する。
-            if (TerminalDesktopNotification.TryParseOsc777(value) is { } notification)
+            case "777": RaiseDesktopNotification(TerminalDesktopNotification.TryParseOsc777(value)); break;
+            case "1337": DispatchItermImage(value); break;
+            case "7501": DispatchOscProgramStatus(value); break;
+        }
+    }
+
+    private void SetWindowTitle(string title)
+    {
+        string previousTitle = WindowTitle;
+        WindowTitle = title;
+        UpdateSyntheticAlternateScreenFromTitle(previousTitle, title);
+    }
+
+    /// <summary>ConEmu OSC 9;4 はタスクバー進捗、9;9 は作業フォルダー。それ以外の OSC 9 はデスクトップ通知。
+    /// Windows Terminal と同じく "4;" / "9;" プレフィックスで判別する。</summary>
+    private void DispatchOscConEmu(string value)
+    {
+        if (value == "4" || value.StartsWith("4;", StringComparison.Ordinal))
+        {
+            if (OscDecoder.TryDecodeTaskbarProgress(value, out OscTaskbarProgress progress))
             {
-                RaiseDesktopNotification(notification);
+                TaskbarProgressChanged?.Invoke(this, new TaskbarProgressEventArgs(progress.State, progress.Progress));
             }
-
-            return;
         }
-
-        if (command == "7")
+        // 9;9 は OSC 7 と同じく作業フォルダーの変化として流す。読めないパスでも通知にはしない。
+        else if (OscDecoder.TryDecodeConEmuCurrentDirectory(value, out string directory, out bool isDirectory))
         {
-            if (OscDecoder.TryDecodeCurrentDirectory(value, out string localPath))
-            {
-                CurrentDirectoryChanged?.Invoke(this, localPath);
-            }
-
-            return;
+            CurrentDirectoryChanged?.Invoke(this, directory);
         }
-
-        if (command == "4")
+        else if (!isDirectory)
         {
-            DispatchOscPaletteChange(value);
-            return;
-        }
-
-        if (command == "104")
-        {
-            DispatchOscPaletteReset(value);
-            return;
-        }
-
-        if (command is "133" or "633")
-        {
-            DispatchOscShellIntegration(value);
-            return;
-        }
-
-        if (command == "52")
-        {
-            DispatchOscClipboard(value);
-            return;
-        }
-
-        if (command == "1337")
-        {
-            DispatchItermImage(value);
+            RaiseDesktopNotification(TerminalDesktopNotification.Create(null, value));
         }
     }
 
@@ -2227,11 +1609,7 @@ internal sealed partial class AnsiTerminalBuffer
             decompressed = output.ToArray();
             return decompressed.Length > 0;
         }
-        catch (InvalidDataException)
-        {
-            return false;
-        }
-        catch (IOException)
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
         {
             return false;
         }
@@ -2347,18 +1725,6 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-    private void DispatchOscTaskbarProgress(string value)
-    {
-        if (!OscDecoder.TryDecodeTaskbarProgress(value, out OscTaskbarProgress progress))
-        {
-            return;
-        }
-
-        TaskbarProgressChanged?.Invoke(
-            this,
-            new TaskbarProgressEventArgs(progress.State, progress.Progress));
-    }
-
     private void DispatchOscPaletteChange(string value)
     {
         foreach (OscPaletteChange change in OscDecoder.DecodePaletteChanges(value, _ansiPalette.Length))
@@ -2379,58 +1745,39 @@ internal sealed partial class AnsiTerminalBuffer
     // OSC 10 (foreground) / 11 (background) / 12 (cursor): query with "?" or set from an rgb:/# color spec.
     private void DispatchOscDynamicColor(string command, string value)
     {
+        ref Color color = ref DynamicColor(command);
         if (value == "?")
         {
-            Color queryColor = command switch
-            {
-                "10" => _defaultForeground,
-                "11" => _defaultBackground,
-                _ => _cursorAccent
-            };
-            EmitInputSequence($"]{command};{OscDecoder.FormatColor(queryColor)}");
-            return;
+            EmitInputSequence($"\u001b]{command};{OscDecoder.FormatColor(color)}\u0007");
         }
-
         // A set request may carry several ';'-separated specs; only the first applies to this OSC index.
-        int specEnd = value.IndexOf(';');
-        string spec = specEnd >= 0 ? value[..specEnd] : value;
-        if (!OscDecoder.TryParseColor(spec, out Color parsed))
+        else if (OscDecoder.TryParseColor(value.Split(';')[0], out Color parsed))
         {
-            return;
+            color = parsed;
+            InvalidateScreenRenderCache();
         }
+    }
 
-        switch (command)
+    /// <summary>The dynamic color an OSC 10..12 / 110..112 command names: foreground, background or cursor.</summary>
+    private ref Color DynamicColor(string command)
+    {
+        switch (command[^1])
         {
-            case "10":
-                _defaultForeground = parsed;
-                break;
-            case "11":
-                _defaultBackground = parsed;
-                break;
-            default:
-                _cursorAccent = parsed;
-                break;
+            case '0': return ref _defaultForeground;
+            case '1': return ref _defaultBackground;
+            default: return ref _cursorAccent;
         }
-
-        InvalidateScreenRenderCache();
     }
 
     // OSC 110 (foreground) / 111 (background) / 112 (cursor): reset the dynamic color to the theme default.
     private void DispatchOscDynamicColorReset(string command)
     {
-        switch (command)
+        DynamicColor(command) = command[^1] switch
         {
-            case "110":
-                _defaultForeground = _themeForeground;
-                break;
-            case "111":
-                _defaultBackground = _themeBackground;
-                break;
-            default:
-                _cursorAccent = _themeCursor;
-                break;
-        }
-
+            '0' => ColorTheme.Foreground,
+            '1' => ColorTheme.Background,
+            _ => ColorTheme.Cursor
+        };
         InvalidateScreenRenderCache();
     }
 
@@ -2440,16 +1787,15 @@ internal sealed partial class AnsiTerminalBuffer
         OscPaletteReset reset = OscDecoder.DecodePaletteReset(value, _ansiPalette.Length);
         if (reset.ResetAll)
         {
-            Array.Copy(_defaultAnsiPalette, _ansiPalette, _defaultAnsiPalette.Length);
-            InvalidateScreenRenderCache();
-            return;
+            ResetPalette();
         }
 
         foreach (int paletteIndex in reset.Indices)
         {
-            _ansiPalette[paletteIndex] = _defaultAnsiPalette[paletteIndex];
-            InvalidateScreenRenderCache();
+            _ansiPalette[paletteIndex] = ColorTheme.AnsiPalette[paletteIndex];
         }
+
+        InvalidateScreenRenderCache();
     }
 
     private void DispatchOscShellIntegration(string value)
@@ -2480,9 +1826,9 @@ internal sealed partial class AnsiTerminalBuffer
 
                 FlushDeferredCommandStart();
                 // 次のプロンプトが来た＝前のプログラムは終わっている。申告の working・blocked・idle を落とす（OSC 7501）。
-                if (zoneType == ShellCommandZoneType.PromptStart && _programStatus.DropTransient())
+                if (zoneType == ShellCommandZoneType.PromptStart)
                 {
-                    ProgramStatusChanged?.Invoke(this, EventArgs.Empty);
+                    DropTransientProgramStatus();
                 }
 
                 ShellCommandZoneReceived?.Invoke(
@@ -2502,15 +1848,8 @@ internal sealed partial class AnsiTerminalBuffer
     /// over the very prompt the clear just put there. Nothing can be drawn on an empty screen
     /// except from where the shell next puts the cursor, which for a redrawn prompt is home.
     /// </summary>
-    private int ShellZoneAbsoluteLine()
-    {
-        if (IsScreenUnplacedSinceEraseAll())
-        {
-            return _scrollback.Count;
-        }
-
-        return _scrollback.Count + _cursorRow;
-    }
+    private int ShellZoneAbsoluteLine() =>
+        _scrollback.Count + (IsScreenUnplacedSinceEraseAll() ? 0 : _cursorRow);
 
     private bool IsScreenUnplacedSinceEraseAll() =>
         _cursorUnplacedSinceEraseAll && _primaryScreenBackup is null && FindLastContentRow(_screen) < 0;
@@ -2533,7 +1872,7 @@ internal sealed partial class AnsiTerminalBuffer
         _deferredCommandStart = false;
         ShellCommandZoneReceived?.Invoke(
             this,
-            new ShellCommandZoneEventArgs(ShellCommandZoneType.CommandStart, _scrollback.Count + _cursorRow, null));
+            new ShellCommandZoneEventArgs(ShellCommandZoneType.CommandStart, CursorAbsoluteLine, null));
     }
 
     private void DispatchOscHyperlink(string value)
@@ -2559,20 +1898,21 @@ internal sealed partial class AnsiTerminalBuffer
     {
         var live = new HashSet<int>();
         _screenStore.CollectHyperlinkNumbers(live);
-        AddLive(live, _currentHyperlink);
-        AddLive(live, _savedHyperlink);
+        AddLive(_currentHyperlink);
+        AddLive(_saved.Hyperlink);
         foreach (ScreenState? state in new[] { _primaryScreenBackup, _pendingSyntheticAlternateScreenBackup })
         {
-            if (state is { } kept)
+            if (state is not null)
             {
-                AddLive(live, kept.CurrentHyperlink);
-                AddLive(live, kept.SavedHyperlink);
+                state.Lines.ForEach(line => line.CollectHyperlinkNumbers(live));
+                AddLive(state.Cursor.Hyperlink);
+                AddLive(state.Saved.Hyperlink);
             }
         }
 
         _hyperlinks.Sweep(live);
 
-        static void AddLive(HashSet<int> live, TerminalHyperlink? link)
+        void AddLive(TerminalHyperlink? link)
         {
             if (link is not null)
             {
@@ -2584,15 +1924,10 @@ internal sealed partial class AnsiTerminalBuffer
     private void DispatchOscClipboard(string value)
     {
         OscClipboardPayload payload = OscDecoder.DecodeClipboard(value);
-        if (payload.Kind == OscClipboardKind.Query)
+        switch (payload.Kind)
         {
-            ClipboardQueryRequested?.Invoke(this, payload.SelectionTargets);
-            return;
-        }
-
-        if (payload.Kind == OscClipboardKind.Set)
-        {
-            ClipboardSetRequested?.Invoke(this, payload.Text!);
+            case OscClipboardKind.Query: ClipboardQueryRequested?.Invoke(this, payload.SelectionTargets); break;
+            case OscClipboardKind.Set: ClipboardSetRequested?.Invoke(this, payload.Text!); break;
         }
     }
 
@@ -2601,7 +1936,7 @@ internal sealed partial class AnsiTerminalBuffer
         CsiCommand command = CsiDecoder.Decode(final, rawParameters);
         if (!KeepsDeferredWrap(command))
         {
-            ClearWrapPending();
+            _wrapPending = false;
         }
 
         DispatchCsi(command);
@@ -2642,295 +1977,115 @@ internal sealed partial class AnsiTerminalBuffer
         bool isPrivate = command.IsPrivate;
         bool isSecondary = command.IsSecondary;
         string intermediate = command.Intermediate;
-        string paramText = command.ParameterText;
         int?[] parameters = command.Parameters;
+        int count = GetParameter(parameters, 0, 1);
+        int mode = GetParameter(parameters, 0, 0);
 
         switch (command.Final)
         {
-            case '@':
-                if (intermediate == " ")
-                {
-                    ScrollLeft(GetParameter(parameters, 0, 1));
-                }
-                else
-                {
-                    InsertCharacters(GetParameter(parameters, 0, 1));
-                }
-
-                break;
-            case 'A':
-                if (intermediate == " ")
-                {
-                    ScrollRight(GetParameter(parameters, 0, 1));
-                }
-                else
-                {
-                    _cursorRow = Math.Max(GetTopRowLimit(), _cursorRow - GetParameter(parameters, 0, 1));
-                }
-
-                break;
-            case 'B':
-            case 'e':
-                _cursorRow = Math.Min(GetBottomRowLimit(), _cursorRow + GetParameter(parameters, 0, 1));
-                break;
-            case 'C':
-            case 'a':
-                _cursorColumn = Math.Min(_leftRightMarginEnabled ? _rightMargin : _columns - 1, _cursorColumn + GetParameter(parameters, 0, 1));
-                break;
-            case 'D':
-                _cursorColumn = Math.Max(_leftRightMarginEnabled ? _leftMargin : 0, _cursorColumn - GetParameter(parameters, 0, 1));
-                break;
+            case '@' when intermediate == " ": ScrollLeft(count); break;
+            case '@': InsertCharacters(count); break;
+            case 'A' when intermediate == " ": ScrollRight(count); break;
+            case 'A': _cursorRow = Math.Max(TopLimit, _cursorRow - count); break;
+            case 'B' or 'e': _cursorRow = Math.Min(BottomLimit, _cursorRow + count); break;
+            case 'C' or 'a': _cursorColumn = Math.Min(RightLimit, _cursorColumn + count); break;
+            case 'D': _cursorColumn = Math.Max(LeftLimit, _cursorColumn - count); break;
             case 'E':
-                _cursorRow = Math.Min(GetBottomRowLimit(), _cursorRow + GetParameter(parameters, 0, 1));
+                _cursorRow = Math.Min(BottomLimit, _cursorRow + count);
                 _cursorColumn = 0;
                 break;
             case 'F':
-                _cursorRow = Math.Max(GetTopRowLimit(), _cursorRow - GetParameter(parameters, 0, 1));
+                _cursorRow = Math.Max(TopLimit, _cursorRow - count);
                 _cursorColumn = 0;
                 break;
-            case 'G':
-            case '`':
-                {
-                    int colParam = GetParameter(parameters, 0, 1) - 1;
-                    int minCol = _leftRightMarginEnabled ? _leftMargin : 0;
-                    int maxCol = _leftRightMarginEnabled ? _rightMargin : _columns - 1;
-                    _cursorColumn = Math.Clamp(colParam, minCol, maxCol);
-                    break;
-                }
-            case 'H':
-            case 'f':
-                SetCursorPosition(GetParameter(parameters, 0, 1), GetParameter(parameters, 1, 1));
-                break;
-            case 'I':
-                MoveToNextTabStop(GetParameter(parameters, 0, 1));
-                break;
-            case 'J':
-                ClearDisplay(GetParameter(parameters, 0, 0), isPrivate);
-                break;
-            case 'K':
-                ClearLine(GetParameter(parameters, 0, 0), isPrivate);
-                break;
-            case 'L':
-                InsertLines(GetParameter(parameters, 0, 1));
-                break;
-            case 'M':
-                DeleteLines(GetParameter(parameters, 0, 1));
-                break;
-            case 'P':
-                DeleteCharacters(GetParameter(parameters, 0, 1));
-                break;
-            case 'S':
-                ScrollUpRegion(GetParameter(parameters, 0, 1), _scrollTop, _scrollBottom);
-                break;
-            case 'T':
-                ScrollDownRegion(GetParameter(parameters, 0, 1), _scrollTop, _scrollBottom);
-                break;
-            case 'X':
-                EraseCharacters(GetParameter(parameters, 0, 1));
-                break;
-            case 'Z':
-                MoveToPreviousTabStop(GetParameter(parameters, 0, 1));
-                break;
-            case 'b':
-                RepeatLastPrintedCluster(GetParameter(parameters, 0, 1));
-                break;
+            case 'G' or '`': _cursorColumn = Math.Clamp(count - 1, LeftLimit, RightLimit); break;
+            case 'H' or 'f': SetCursorPosition(count, GetParameter(parameters, 1, 1)); break;
+            case 'I': MoveByTabStops(count, step: 1); break;
+            case 'J': ClearDisplay(mode, isPrivate); break;
+            case 'K': ClearLine(mode, isPrivate); break;
+            case 'L': _screenStore.InsertLines(_cursorRow, _scrollTop, _scrollBottom, count, _columns, _currentStyle); break;
+            case 'M': _screenStore.DeleteLines(_cursorRow, _scrollTop, _scrollBottom, count, _columns, _currentStyle); break;
+            case 'P': _screenStore.DeleteCharacters(_cursorRow, _cursorColumn, RightLimit + 1, count, _currentStyle); break;
+            case 'S': ScrollUpRegion(count); break;
+            case 'T': ScrollDownRegion(count); break;
+            case 'X': _screenStore.EraseCharacters(_cursorRow, _cursorColumn, count, _columns, _currentStyle); break;
+            case 'Z': MoveByTabStops(count, step: -1); break;
+            case 'b': RepeatLastPrintedCluster(count); break;
             case 'd':
-                SetCursorRow(GetParameter(parameters, 0, 1));
+                _cursorUnplacedSinceEraseAll = false;
+                PlaceCursorRow(count);
                 break;
-            case 'c':
-                DispatchDeviceAttributes(isPrivate, isSecondary);
-                break;
-            case 'g':
-                ClearTabStops(GetParameter(parameters, 0, 0));
-                break;
-            case 'i':
-                // Media Copy (printing, e.g. CSI 5i / CSI 4i / CSI ?5i). No printer is attached,
-                // so the sequence is explicitly consumed without side effects rather than printed.
-                break;
-            case 'h':
-            case 'l':
-                if (isPrivate)
-                {
-                    SetPrivateMode(parameters, command.Final == 'h');
-                }
-                else
-                {
-                    SetMode(parameters, command.Final == 'h');
-                }
-
-                break;
-            case 'm':
-                if (isSecondary && GetParameter(parameters, 0, -1) == 4)
-                {
-                    _modifyOtherKeys = GetParameter(parameters, 1, 0);
-                }
-                else if (!isSecondary)
-                {
-                    ApplySgr(SgrInterpreter.Parse(paramText));
-                }
-
-                break;
-            case 'n':
-                DispatchDeviceStatusReport(parameters, isPrivate);
-                break;
-            case 'p':
-                if (intermediate == "!")
-                {
-                    SoftResetTerminal();
-                }
-                else if (intermediate == "$" && isPrivate)
-                {
-                    ReportPrivateModeState(GetParameter(parameters, 0, 0));
-                }
-
-                break;
-            case 'q':
-                if (intermediate == " ")
-                {
-                    SetCursorStyle(GetParameter(parameters, 0, 0));
-                }
-                else if (intermediate == "\"")
-                {
-                    SetCharacterProtection(GetParameter(parameters, 0, 0));
-                }
-                else if (isSecondary && GetParameter(parameters, 0, 0) == 0)
-                {
-                    EmitInputSequence("\u001bP>|ConPtyTerminal 1.0\u001b\\");
-                }
-
-                break;
-            case 'r':
-                if (!isPrivate)
-                {
-                    SetScrollRegion(parameters);
-                }
-                else
-                {
-                    RestorePrivateModes(parameters);
-                }
-
-                break;
-            case 's':
-                if (!isPrivate)
-                {
-                    if (_leftRightMarginEnabled)
-                    {
-                        SetLeftRightMargins(parameters);
-                    }
-                    else
-                    {
-                        SaveCursorState();
-                    }
-                }
-                else
-                {
-                    SavePrivateModes(parameters);
-                }
-
-                break;
-            case 't':
-                DispatchWindowOperation(GetParameter(parameters, 0, 0), GetParameter(parameters, 1, 0));
-                break;
-            case 'u':
-                if (isSecondary)
-                {
-                    KittyPushFlags(GetParameter(parameters, 0, 0));
-                }
-                else if (isPrivate)
-                {
-                    KittyQueryFlags();
-                }
-                else if (command.RawParameters.Length > 0 && command.RawParameters[0] == '<')
-                {
-                    KittyPopFlags(GetParameter(
-                        CsiDecoder.ParseParameterList(command.RawParameters[1..]),
-                        0,
-                        1));
-                }
-                else if (command.RawParameters.Length > 0 && command.RawParameters[0] == '=')
-                {
-                    int?[] modeParameters = CsiDecoder.ParseParameterList(command.RawParameters[1..]);
-                    KittySetFlags(
-                        GetParameter(modeParameters, 0, 0),
-                        GetParameter(modeParameters, 1, 1));
-                }
-                else
-                {
-                    RestoreCursorState();
-                }
-
-                break;
-            case '}':
-                if (intermediate == "'")
-                {
-                    InsertColumns(GetParameter(parameters, 0, 1));
-                }
-                else
-                {
-                    _unknownCsiSequenceCount++;
-                }
-
-                break;
-            case '~':
-                if (intermediate == "'")
-                {
-                    DeleteColumns(GetParameter(parameters, 0, 1));
-                }
-                else
-                {
-                    _unknownCsiSequenceCount++;
-                }
-
-                break;
-            default:
-                _unknownCsiSequenceCount++;
-                break;
+            case 'c': DispatchDeviceAttributes(isSecondary); break;
+            case 'g': ClearTabStops(mode); break;
+            // Media Copy (printing, e.g. CSI 5i / CSI 4i / CSI ?5i). No printer is attached,
+            // so the sequence is explicitly consumed without side effects rather than printed.
+            case 'i': break;
+            case 'h' or 'l' when isPrivate: SetPrivateMode(parameters, command.Final == 'h'); break;
+            case 'h' or 'l': SetMode(parameters, command.Final == 'h'); break;
+            case 'm' when !isSecondary: ApplySgr(SgrInterpreter.Parse(command.ParameterText)); break;
+            case 'm' when mode == 4: ModifyOtherKeysLevel = GetParameter(parameters, 1, 0); break;
+            case 'm': break;
+            case 'n': DispatchDeviceStatusReport(mode, isPrivate); break;
+            case 'p' when intermediate == "!": SoftResetTerminal(); break;
+            case 'p' when intermediate == "$" && isPrivate: ReportPrivateModeState(mode); break;
+            case 'p': break;
+            case 'q' when intermediate == " ": SetCursorStyle(mode); break;
+            case 'q' when intermediate == "\"": _currentStyle = _currentStyle with { Protected = mode == 1 }; break;
+            case 'q' when isSecondary && mode == 0: EmitInputSequence("\u001bP>|ConPtyTerminal 1.0\u001b\\"); break;
+            case 'q': break;
+            case 'r' when isPrivate: RestorePrivateModes(parameters); break;
+            case 'r': SetScrollRegion(parameters); break;
+            case 's' when isPrivate: SavePrivateModes(parameters); break;
+            case 's' when _leftRightMarginEnabled: SetLeftRightMargins(parameters); break;
+            case 's': SaveCursorState(); break;
+            case 't': DispatchWindowOperation(mode, GetParameter(parameters, 1, 0)); break;
+            case 'u': DispatchKittyKeyboard(command, mode); break;
+            case '}' when intermediate == "'": ScrollRight(count); break; // DECIC
+            case '~' when intermediate == "'": ScrollLeft(count); break;  // DECDC
+            default: UnknownCsiSequenceCount++; break;
         }
     }
 
-    private void SaveCursorState()
-    {
-        _savedCursorRow = _cursorRow;
-        _savedCursorColumn = _cursorColumn;
-        _savedWrapPending = _wrapPending;
-        _savedStyle = _currentStyle;
-        _savedGlLevel = _glLevel;
-        _savedG0CharacterSet = _g0CharacterSet;
-        _savedG1CharacterSet = _g1CharacterSet;
-        _savedG2CharacterSet = _g2CharacterSet;
-        _savedG3CharacterSet = _g3CharacterSet;
-        _savedInsertMode = _insertMode;
-        _savedOriginMode = _originMode;
-        _savedAutoWrapEnabled = _autoWrapEnabled;
-        _savedHyperlink = _currentHyperlink;
-    }
+    private void SaveCursorState() => _saved = CaptureCursor();
+
+    private CursorState CaptureCursor() => new(
+        _cursorRow, _cursorColumn, _wrapPending, _currentStyle, _currentHyperlink,
+        _glLevel, [.. _characterSets], _insertMode, _originMode, _autoWrapEnabled);
 
     private void RestoreCursorState()
     {
-        _cursorRow = Math.Clamp(_savedCursorRow, 0, _rows - 1);
-        _cursorColumn = Math.Clamp(_savedCursorColumn, 0, _columns - 1);
-        _wrapPending = _savedWrapPending && _autoWrapEnabled;
-        _currentStyle = _savedStyle;
-        _glLevel = _savedGlLevel;
-        _g0CharacterSet = _savedG0CharacterSet;
-        _g1CharacterSet = _savedG1CharacterSet;
-        _g2CharacterSet = _savedG2CharacterSet;
-        _g3CharacterSet = _savedG3CharacterSet;
-        _insertMode = _savedInsertMode;
-        _originMode = _savedOriginMode;
-        _autoWrapEnabled = _savedAutoWrapEnabled;
-        _currentHyperlink = _savedHyperlink;
+        // The pending wrap is judged by the autowrap mode in force before the restore.
+        PlaceCursor(_saved with
+        {
+            Row = Math.Clamp(_saved.Row, 0, _rows - 1),
+            Column = Math.Clamp(_saved.Column, 0, _columns - 1),
+        });
+        _autoWrapEnabled = _saved.AutoWrap;
+        _insertMode = _saved.InsertMode;
+        _originMode = _saved.OriginMode;
+        _glLevel = _saved.GlLevel;
+        _characterSets = [.. _saved.CharacterSets];
+    }
+
+    private void PlaceCursor(CursorState cursor)
+    {
+        _cursorRow = cursor.Row;
+        _cursorColumn = cursor.Column;
+        _wrapPending = cursor.WrapPending && _autoWrapEnabled;
+        _currentStyle = cursor.Style;
+        _currentHyperlink = cursor.Hyperlink;
     }
 
     private void ReverseIndex()
     {
         if (_cursorRow == _scrollTop)
         {
-            ScrollDownRegion(1, _scrollTop, _scrollBottom);
-            return;
+            ScrollDownRegion(1);
         }
-
-        _cursorRow = Math.Max(0, _cursorRow - 1);
+        else
+        {
+            _cursorRow = Math.Max(0, _cursorRow - 1);
+        }
     }
 
     // DA1 reports VT220 (62) advertising 132-column (1), Sixel (4) and ANSI color (22). Sixel used
@@ -2938,26 +2093,11 @@ internal sealed partial class AnsiTerminalBuffer
     // (measured), and it is also the one that forwards DA1 to us — under the inbox one conhost
     // answers DA1 itself and this reply is never seen. Programs that probe DA1 for '4' (chafa, lsix,
     // yazi…) only choose Sixel when it is here.
-    private void DispatchDeviceAttributes(bool isPrivate, bool isSecondary)
+    private void DispatchDeviceAttributes(bool isSecondary) =>
+        EmitInputSequence(isSecondary ? "\u001b[>0;10;1c" : "\u001b[?62;1;4;22c");
+
+    private void DispatchDeviceStatusReport(int report, bool isPrivate)
     {
-        if (isSecondary)
-        {
-            EmitInputSequence("\u001b[>0;10;1c");
-            return;
-        }
-
-        if (isPrivate)
-        {
-            EmitInputSequence("\u001b[?62;1;4;22c");
-            return;
-        }
-
-        EmitInputSequence("\u001b[?62;1;4;22c");
-    }
-
-    private void DispatchDeviceStatusReport(int?[] parameters, bool isPrivate)
-    {
-        int report = GetParameter(parameters, 0, 0);
         switch (report)
         {
             case 5:
@@ -2990,153 +2130,46 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-    private TerminalMouseEncoding ResolveMouseEncoding()
-    {
-        if (_useSgrMouseEncoding)
-        {
-            return TerminalMouseEncoding.Sgr;
-        }
-
-        if (_useUrxvtMouseEncoding)
-        {
-            return TerminalMouseEncoding.Urxvt;
-        }
-
-        if (_useUtf8MouseEncoding)
-        {
-            return TerminalMouseEncoding.Utf8;
-        }
-
-        return TerminalMouseEncoding.Default;
-    }
-
     private void SetPrivateMode(int?[] parameters, bool enabled)
     {
         foreach (int? parameter in parameters)
         {
             switch (parameter)
             {
-                case 1:
-                    _applicationCursorKeys = enabled;
-                    break;
-                case 5:
-                    _screenReverse = enabled;
-                    InvalidateScreenRenderCache();
-                    break;
-                case 6:
-                    if (_originMode != enabled)
-                    {
-                        _originMode = enabled;
-                        MoveCursorHome();
-                    }
+                case 1: ApplicationCursorKeysEnabled = enabled; break;
+                case 3: SetDecColm(enabled); break;
+                case 5: _screenReverse = enabled; break;
+                case 6 when _originMode != enabled:
+                    _originMode = enabled;
+                    MoveCursorHome();
                     break;
                 case 7:
                     _autoWrapEnabled = enabled;
-                    if (!_autoWrapEnabled)
-                    {
-                        ClearWrapPending();
-                    }
-
+                    _wrapPending &= enabled;
                     break;
-                case 25:
-                    _cursorVisible = enabled;
-                    break;
-                case 1007:
-                    _alternateScrollEnabled = enabled;
-                    break;
-                case 12:
-                    _cursorBlinkEnabled = enabled;
-                    break;
-                case 47:
-                case 1047:
-                    if (enabled)
-                    {
-                        AbandonSyntheticAlternateScreen();
-                        EnterAlternateScreen();
-                    }
-                    else
-                    {
-                        ExitAlternateScreen();
-                    }
-
-                    break;
-                case 1048:
-                    if (enabled)
+                case 8: _autoRepeatKeys = enabled; break;
+                case 9: SetMouseTracking(TerminalMouseTrackingMode.X10, enabled); break;
+                case 12: CursorBlinkEnabled = enabled; break;
+                case 25: CursorVisible = enabled; break;
+                case 45: _reverseWraparound = enabled; break;
+                case 47 or 1047 or 1049 when enabled:
+                    AbandonSyntheticAlternateScreen();
+                    if (parameter == 1049)
                     {
                         SaveCursorState();
                     }
-                    else
+
+                    EnterAlternateScreen();
+                    break;
+                case 47 or 1047 or 1049:
+                    ExitAlternateScreen();
+                    if (parameter == 1049)
                     {
                         RestoreCursorState();
                     }
 
                     break;
-                case 1049:
-                    if (enabled)
-                    {
-                        AbandonSyntheticAlternateScreen();
-                        SaveCursorState();
-                        EnterAlternateScreen();
-                    }
-                    else
-                    {
-                        ExitAlternateScreen();
-                        RestoreCursorState();
-                    }
-
-                    break;
-                case 9:
-                    if (enabled) _mouseTrackingMode = TerminalMouseTrackingMode.X10;
-                    else if (_mouseTrackingMode == TerminalMouseTrackingMode.X10) _mouseTrackingMode = TerminalMouseTrackingMode.Off;
-                    break;
-                case 1000:
-                    if (enabled) _mouseTrackingMode = TerminalMouseTrackingMode.Normal;
-                    else if (_mouseTrackingMode == TerminalMouseTrackingMode.Normal) _mouseTrackingMode = TerminalMouseTrackingMode.Off;
-                    break;
-                case 1002:
-                    if (enabled) _mouseTrackingMode = TerminalMouseTrackingMode.ButtonEvent;
-                    else if (_mouseTrackingMode == TerminalMouseTrackingMode.ButtonEvent) _mouseTrackingMode = TerminalMouseTrackingMode.Off;
-                    break;
-                case 1003:
-                    if (enabled) _mouseTrackingMode = TerminalMouseTrackingMode.AnyEvent;
-                    else _mouseTrackingMode = TerminalMouseTrackingMode.Off;
-                    break;
-                case 1004:
-                    _focusReportingEnabled = enabled;
-                    break;
-                case 1005:
-                    _useUtf8MouseEncoding = enabled;
-                    break;
-                case 1006:
-                    _useSgrMouseEncoding = enabled;
-                    break;
-                case 1015:
-                    _useUrxvtMouseEncoding = enabled;
-                    break;
-                case 1016:
-                    _mousePixelMode = enabled;
-                    if (enabled)
-                    {
-                        _useSgrMouseEncoding = true;
-                    }
-                    break;
-                case 66:
-                    _applicationKeypad = enabled;
-                    break;
-                case 2004:
-                    _bracketedPasteEnabled = enabled;
-                    break;
-                case 2026:
-                    if (_synchronizedUpdateActive && !enabled)
-                    {
-                        _synchronizedUpdateEndedDuringProcess = true;
-                    }
-
-                    _synchronizedUpdateActive = enabled;
-                    break;
-                case 3:
-                    SetDecColm(enabled);
-                    break;
+                case 66: ApplicationKeypadEnabled = enabled; break;
                 case 69:
                     _leftRightMarginEnabled = enabled;
                     if (!enabled)
@@ -3146,81 +2179,68 @@ internal sealed partial class AnsiTerminalBuffer
                     }
 
                     break;
-                case 8:
-                    _autoRepeatKeys = enabled;
+                case 1000: SetMouseTracking(TerminalMouseTrackingMode.Normal, enabled); break;
+                case 1002: SetMouseTracking(TerminalMouseTrackingMode.ButtonEvent, enabled); break;
+                case 1003: SetMouseTracking(TerminalMouseTrackingMode.AnyEvent, enabled); break;
+                case 1004: FocusReportingEnabled = enabled; break;
+                case 1005: _useUtf8MouseEncoding = enabled; break;
+                case 1006: _useSgrMouseEncoding = enabled; break;
+                case 1007: AlternateScrollEnabled = enabled; break;
+                case 1015: _useUrxvtMouseEncoding = enabled; break;
+                case 1016:
+                    MousePixelMode = enabled;
+                    _useSgrMouseEncoding |= enabled;
                     break;
-                case 45:
-                    _reverseWraparound = enabled;
-                    break;
-                case 1034:
-                    _eightBitInput = enabled;
-                    break;
-                case 1036:
-                case 1039:
-                    _altSendsEscape = enabled;
+                case 1034: _eightBitInput = enabled; break;
+                case 1036 or 1039: AltSendsEscape = enabled; break;
+                case 1048 when enabled: SaveCursorState(); break;
+                case 1048: RestoreCursorState(); break;
+                case 2004: BracketedPasteEnabled = enabled; break;
+                case 2026:
+                    _synchronizedUpdateEndedDuringProcess |= SynchronizedUpdateActive && !enabled;
+                    SynchronizedUpdateActive = enabled;
                     break;
             }
+        }
+    }
+
+    /// <summary>Turning a tracking mode off only ends that mode, except 1003, which ends any.</summary>
+    private void SetMouseTracking(TerminalMouseTrackingMode mode, bool enabled)
+    {
+        if (enabled)
+        {
+            MouseTrackingMode = mode;
+        }
+        else if (MouseTrackingMode == mode || mode == TerminalMouseTrackingMode.AnyEvent)
+        {
+            MouseTrackingMode = TerminalMouseTrackingMode.Off;
         }
     }
 
     private void SetMode(int?[] parameters, bool enabled)
     {
-        foreach (int? parameter in parameters)
-        {
-            switch (parameter)
-            {
-                case 4:
-                    _insertMode = enabled;
-                    break;
-                case 20:
-                    _lineFeedNewlineMode = enabled;
-                    break;
-            }
-        }
+        if (parameters.Contains(4)) _insertMode = enabled;
+        if (parameters.Contains(20)) _lineFeedNewlineMode = enabled;
     }
 
     private void SetCursorStyle(int parameter)
     {
-        switch (parameter)
+        if (parameter > 6)
         {
-            case 0:
-            case 1:
-                _cursorShape = TerminalCursorShape.Block;
-                _cursorBlinkEnabled = true;
-                break;
-            case 2:
-                _cursorShape = TerminalCursorShape.Block;
-                _cursorBlinkEnabled = false;
-                break;
-            case 3:
-                _cursorShape = TerminalCursorShape.Underline;
-                _cursorBlinkEnabled = true;
-                break;
-            case 4:
-                _cursorShape = TerminalCursorShape.Underline;
-                _cursorBlinkEnabled = false;
-                break;
-            case 5:
-                _cursorShape = TerminalCursorShape.Bar;
-                _cursorBlinkEnabled = true;
-                break;
-            case 6:
-                _cursorShape = TerminalCursorShape.Bar;
-                _cursorBlinkEnabled = false;
-                break;
+            return;
         }
+
+        CursorShape = parameter switch
+        {
+            <= 2 => TerminalCursorShape.Block,
+            <= 4 => TerminalCursorShape.Underline,
+            _ => TerminalCursorShape.Bar
+        };
+        CursorBlinkEnabled = parameter == 0 || parameter % 2 == 1;
     }
 
     // Inverse of SetCursorStyle: maps the current shape + blink state back to a DECSCUSR Ps value.
-    private int GetCursorStyleParameter()
-    {
-        return _cursorShape switch
-        {
-            TerminalCursorShape.Underline => _cursorBlinkEnabled ? 3 : 4,
-            TerminalCursorShape.Bar => _cursorBlinkEnabled ? 5 : 6,
-            _ => _cursorBlinkEnabled ? 1 : 2
-        };
-    }
+    private int GetCursorStyleParameter() => ((int)CursorShape * 2) + (CursorBlinkEnabled ? 1 : 2);
 
     private void ReportPrivateModeState(int mode)
     {
@@ -3234,34 +2254,17 @@ internal sealed partial class AnsiTerminalBuffer
     /// </summary>
     internal Func<TerminalPixelMetrics?>? PixelMetricsProvider { get; set; }
 
-    private void DispatchWindowOperation(int operation, int selector = 0)
+    private void DispatchWindowOperation(int operation, int selector)
     {
-        if (operation is >= 13 and <= 16)
-        {
-            ReportPixelGeometry(operation, selector);
-            return;
-        }
-
         switch (operation)
         {
-            case 19:
-                EmitInputSequence($"\u001b[9;{_rows};{_columns}t");
-                break;
-            case 18:
-                EmitInputSequence($"[8;{_rows};{_columns}t");
-                break;
-            case 20:
-                EmitInputSequence($"]L{_iconTitle}\\");
-                break;
-            case 21:
-                EmitInputSequence($"]l{_windowTitle}\\");
-                break;
-            case 22:
-                PushWindowTitle();
-                break;
-            case 23:
-                PopWindowTitle();
-                break;
+            case 13 or 14 or 15 or 16: ReportPixelGeometry(operation, selector); break;
+            case 18: EmitInputSequence($"\u001b[8;{_rows};{_columns}t"); break;
+            case 19: EmitInputSequence($"\u001b[9;{_rows};{_columns}t"); break;
+            case 20: EmitInputSequence($"\u001b]L{IconTitle}\u001b\\"); break;
+            case 21: EmitInputSequence($"\u001b]l{WindowTitle}\u001b\\"); break;
+            case 22: PushWindowTitle(); break;
+            case 23: PopWindowTitle(); break;
         }
     }
 
@@ -3297,105 +2300,91 @@ internal sealed partial class AnsiTerminalBuffer
     // program pushing without ever popping.
     private void PushWindowTitle()
     {
-        if (_windowTitleStack.Count >= MaxWindowTitleStackDepth)
+        if (_windowTitleStack.Count < MaxWindowTitleStackDepth)
         {
-            return;
+            _windowTitleStack.Push(WindowTitle);
         }
-
-        _windowTitleStack.Push(_windowTitle);
     }
 
     // XTWINOPS CSI 23 t: restore the most recently pushed window title. A pop with an empty stack
     // is a no-op, matching xterm.
     private void PopWindowTitle()
     {
-        if (_windowTitleStack.Count == 0)
+        if (_windowTitleStack.TryPop(out string? title))
         {
-            return;
+            SetWindowTitle(title);
         }
-
-        string previousTitle = _windowTitle;
-        _windowTitle = _windowTitleStack.Pop();
-        UpdateSyntheticAlternateScreenFromTitle(previousTitle, _windowTitle);
     }
 
     private void SoftResetTerminal()
     {
         _currentStyle = TerminalStyle.Default;
-        _cursorVisible = true;
-        _cursorBlinkEnabled = true;
-        _cursorShape = TerminalCursorShape.Block;
-        _applicationCursorKeys = false;
-        _applicationKeypad = false;
+        CursorVisible = true;
+        CursorBlinkEnabled = true;
+        CursorShape = TerminalCursorShape.Block;
+        ApplicationCursorKeysEnabled = false;
+        ApplicationKeypadEnabled = false;
         _insertMode = false;
         _originMode = false;
         _autoWrapEnabled = true;
-        _alternateScrollEnabled = false;
-        _bracketedPasteEnabled = false;
-        _focusReportingEnabled = false;
-        _modifyOtherKeys = 0;
+        AlternateScrollEnabled = false;
+        BracketedPasteEnabled = false;
+        FocusReportingEnabled = false;
+        ModifyOtherKeysLevel = 0;
         _glLevel = 0;
         _singleShift = -1;
         _lineFeedNewlineMode = false;
         _useUtf8MouseEncoding = false;
         _useSgrMouseEncoding = false;
         _useUrxvtMouseEncoding = false;
-        _mousePixelMode = false;
+        MousePixelMode = false;
         _screenReverse = false;
-        _mouseTrackingMode = TerminalMouseTrackingMode.Off;
-        _synchronizedUpdateActive = false;
+        MouseTrackingMode = TerminalMouseTrackingMode.Off;
+        SynchronizedUpdateActive = false;
         _leftRightMarginEnabled = false;
         _pendingSyntheticAlternateScreenBackup = null;
-        _screenStore.ClearPendingPrimaryScreen();
-        _g0CharacterSet = TerminalCharacterSet.Ascii;
-        _g1CharacterSet = TerminalCharacterSet.Ascii;
-        _g2CharacterSet = TerminalCharacterSet.Ascii;
-        _g3CharacterSet = TerminalCharacterSet.Ascii;
+        _characterSets = new TerminalCharacterSet[4];
         _currentHyperlink = null;
-        _kittyKeyboardFlags = 0;
+        KittyKeyboardFlags = 0;
         _kittyKeyboardStack.Clear();
         _savedPrivateModes.Clear();
         ResetMargins();
         InvalidateScreenRenderCache();
     }
 
-    private void KittyPushFlags(int flags)
+    /// <summary>CSI u: the kitty keyboard flags (&gt; push, ? query, &lt; pop, = set), or restore the cursor when bare.</summary>
+    private void DispatchKittyKeyboard(CsiCommand command, int flags)
     {
-        _kittyKeyboardStack.Push(_kittyKeyboardFlags);
-        _kittyKeyboardFlags = flags & 0x1F;
-    }
-
-    private void KittyPopFlags(int count)
-    {
-        int popCount = Math.Max(1, count);
-        for (int i = 0; i < popCount; i++)
+        switch (command.Prefix)
         {
-            if (_kittyKeyboardStack.Count > 0)
-            {
-                _kittyKeyboardFlags = _kittyKeyboardStack.Pop();
-            }
-            else
-            {
-                _kittyKeyboardFlags = 0;
-            }
+            case '>':
+                _kittyKeyboardStack.Push(KittyKeyboardFlags);
+                KittyKeyboardFlags = flags & 0x1F;
+                break;
+            case '?':
+                EmitInputSequence($"\u001b[?{KittyKeyboardFlags}u");
+                break;
+            case '<':
+                for (int left = GetParameter(CsiDecoder.ParseParameterList(command.RawParameters[1..]), 0, 1); left > 0; left--)
+                {
+                    KittyKeyboardFlags = _kittyKeyboardStack.TryPop(out int popped) ? popped : 0;
+                }
+
+                break;
+            case '=':
+                int?[] parameters = CsiDecoder.ParseParameterList(command.RawParameters[1..]);
+                int masked = GetParameter(parameters, 0, 0) & 0x1F;
+                KittyKeyboardFlags = GetParameter(parameters, 1, 1) switch
+                {
+                    2 => KittyKeyboardFlags | masked,
+                    3 => KittyKeyboardFlags & ~masked,
+                    _ => masked
+                };
+                break;
+            default:
+                RestoreCursorState();
+                break;
         }
-    }
-
-    private void KittySetFlags(int flags, int mode)
-    {
-        int masked = flags & 0x1F;
-        _kittyKeyboardFlags = mode switch
-        {
-            1 => masked,
-            2 => _kittyKeyboardFlags | masked,
-            3 => _kittyKeyboardFlags & ~masked,
-            _ => masked
-        };
-    }
-
-    private void KittyQueryFlags()
-    {
-        EmitInputSequence($"[?{_kittyKeyboardFlags}u");
     }
 
     /// <summary>
@@ -3404,32 +2393,32 @@ internal sealed partial class AnsiTerminalBuffer
     /// </summary>
     private bool? GetPrivateMode(int mode) => mode switch
     {
-        1 => _applicationCursorKeys,
+        1 => ApplicationCursorKeysEnabled,
         3 => _columns == 132,
         5 => _screenReverse,
         6 => _originMode,
         7 => _autoWrapEnabled,
         8 => _autoRepeatKeys,
-        9 => _mouseTrackingMode == TerminalMouseTrackingMode.X10,
-        12 => _cursorBlinkEnabled,
-        25 => _cursorVisible,
+        9 => MouseTrackingMode == TerminalMouseTrackingMode.X10,
+        12 => CursorBlinkEnabled,
+        25 => CursorVisible,
         45 => _reverseWraparound,
         47 or 1047 or 1049 => _primaryScreenBackup is not null && !_syntheticAlternateScreenActive,
-        66 => _applicationKeypad,
+        66 => ApplicationKeypadEnabled,
         69 => _leftRightMarginEnabled,
-        1000 => _mouseTrackingMode == TerminalMouseTrackingMode.Normal,
-        1002 => _mouseTrackingMode == TerminalMouseTrackingMode.ButtonEvent,
-        1003 => _mouseTrackingMode == TerminalMouseTrackingMode.AnyEvent,
-        1004 => _focusReportingEnabled,
+        1000 => MouseTrackingMode == TerminalMouseTrackingMode.Normal,
+        1002 => MouseTrackingMode == TerminalMouseTrackingMode.ButtonEvent,
+        1003 => MouseTrackingMode == TerminalMouseTrackingMode.AnyEvent,
+        1004 => FocusReportingEnabled,
         1005 => _useUtf8MouseEncoding,
         1006 => _useSgrMouseEncoding,
-        1007 => _alternateScrollEnabled,
+        1007 => AlternateScrollEnabled,
         1015 => _useUrxvtMouseEncoding,
-        1016 => _mousePixelMode,
+        1016 => MousePixelMode,
         1034 => _eightBitInput,
-        1036 or 1039 => _altSendsEscape,
-        2004 => _bracketedPasteEnabled,
-        2026 => _synchronizedUpdateActive,
+        1036 or 1039 => AltSendsEscape,
+        2004 => BracketedPasteEnabled,
+        2026 => SynchronizedUpdateActive,
         _ => null
     };
 
@@ -3470,66 +2459,54 @@ internal sealed partial class AnsiTerminalBuffer
         // earlier erase-all moved into the scrollback keeps its place there.
         _clearedScreenScrollbackAppended = 0;
         _syntheticAlternateScreenActive = false;
-        _primaryScreenBackup = CaptureScreenState();
-        _screenStore.EnterAlternateScreen(_rows, _columns);
-        _cursorRow = 0;
-        _cursorColumn = 0;
-        _wrapPending = false;
-        _savedCursorRow = 0;
-        _savedCursorColumn = 0;
-        _savedWrapPending = false;
-        _currentStyle = TerminalStyle.Default;
-        _savedStyle = TerminalStyle.Default;
-        _currentHyperlink = null;
-        _savedHyperlink = null;
-        _modifyOtherKeys = 0;
+        _primaryScreenBackup = CaptureScreenState(cloneLines: false);
+        ReplaceScreenWithBlank();
+        PlaceCursor(CursorState.Initial);
+        _saved = _saved with { Row = 0, Column = 0, WrapPending = false, Style = TerminalStyle.Default, Hyperlink = null };
+        ModifyOtherKeysLevel = 0;
         ResetMargins();
     }
 
+    private void ReplaceScreenWithBlank() =>
+        _screenStore.ReplaceScreen(TerminalScreenStore.CreateScreen(_rows, _columns, TerminalStyle.Default));
+
     private void ExitAlternateScreen()
     {
-        if (_primaryScreenBackup is null)
+        if (_primaryScreenBackup is not { } backup)
         {
             return;
         }
 
         int targetRows = _rows;
         int targetColumns = _columns;
-        ScreenState backup = _primaryScreenBackup;
-
-        _screenStore.ExitAlternateScreen();
-        _tabStops = (bool[])backup.TabStops.Clone();
+        _screenStore.ReplaceScreen(backup.Lines);
+        _tabStops = backup.TabStops;
         _rows = backup.Rows;
         _columns = backup.Columns;
-        _cursorRow = backup.CursorRow;
-        _cursorColumn = backup.CursorColumn;
-        _wrapPending = backup.WrapPending && _autoWrapEnabled;
-        _savedCursorRow = backup.SavedCursorRow;
-        _savedCursorColumn = backup.SavedCursorColumn;
-        _savedWrapPending = backup.SavedWrapPending && _autoWrapEnabled;
+        PlaceCursor(backup.Cursor);
+        _saved = _saved with
+        {
+            Row = backup.Saved.Row,
+            Column = backup.Saved.Column,
+            WrapPending = backup.Saved.WrapPending && _autoWrapEnabled,
+            Style = backup.Saved.Style,
+            Hyperlink = backup.Saved.Hyperlink,
+        };
         _scrollTop = backup.ScrollTop;
         _scrollBottom = backup.ScrollBottom;
-        _currentStyle = backup.Style;
-        _savedStyle = backup.SavedStyle;
-        _currentHyperlink = backup.CurrentHyperlink;
-        _savedHyperlink = backup.SavedHyperlink;
-        _modifyOtherKeys = backup.ModifyOtherKeys;
-        _kittyKeyboardFlags = backup.KittyKeyboardFlags;
+        ModifyOtherKeysLevel = backup.ModifyOtherKeys;
+        KittyKeyboardFlags = backup.KittyKeyboardFlags;
         _kittyKeyboardStack.Clear();
         for (int i = backup.KittyStack.Count - 1; i >= 0; i--)
         {
             _kittyKeyboardStack.Push(backup.KittyStack[i]);
         }
+
         _primaryScreenBackup = null;
-
-        if (_rows != targetRows || _columns != targetColumns)
-        {
-            Resize((short)targetColumns, (short)targetRows);
-        }
-
+        Resize((short)targetColumns, (short)targetRows);
         InvalidateScreenRenderCache();
         _syntheticAlternateScreenActive = false;
-        RaiseAlternateScreenExited();
+        AlternateScreenExited?.Invoke();
     }
 
     private void CaptureSyntheticAlternateScreenCandidate()
@@ -3541,8 +2518,7 @@ internal sealed partial class AnsiTerminalBuffer
             return;
         }
 
-        _pendingSyntheticAlternateScreenBackup = CaptureScreenState();
-        _screenStore.CapturePendingPrimaryScreen();
+        _pendingSyntheticAlternateScreenBackup = CaptureScreenState(cloneLines: true);
     }
 
     /// <summary>
@@ -3566,23 +2542,13 @@ internal sealed partial class AnsiTerminalBuffer
             return;
         }
 
-        int lastContentRow = FindLastContentRow(_screen);
-        if (lastContentRow < 0)
+        int appendedCount = _screenStore.AppendScreenToScrollback(FindLastContentRow(_screen) + 1);
+        if (appendedCount > 0)
         {
-            return;
+            UpdateAppendedScrollbackRenderCache(appendedCount);
+            _clearedScreenScrollbackAppended = appendedCount;
+            _clearedScreenScrollbackCount = _scrollback.Count;
         }
-
-        int previousScrollbackCount = _scrollback.Count;
-        int appendedCount = _screenStore.AppendScreenToScrollback(lastContentRow + 1);
-        if (appendedCount <= 0)
-        {
-            return;
-        }
-
-        UpdateAppendedScrollbackRenderCache(previousScrollbackCount, appendedCount);
-        _renderCacheDirty = true;
-        _clearedScreenScrollbackAppended = appendedCount;
-        _clearedScreenScrollbackCount = _scrollback.Count;
     }
 
     /// <summary>
@@ -3602,40 +2568,26 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         _screenStore.RemoveScrollbackTail(appendedCount);
-        int cachedRemoveCount = Math.Min(appendedCount, _scrollbackRenderCache.Count);
-        _scrollbackRenderCache.RemoveRange(
-            _scrollbackRenderCache.Count - cachedRemoveCount,
-            cachedRemoveCount);
+        _scrollbackRenderCache.RemoveRange(_scrollback.Count, _scrollbackRenderCache.Count - _scrollback.Count);
         _renderCacheDirty = true;
         _scrollbackCombinedCacheDirty = true;
     }
 
-    private ScreenState CaptureScreenState()
-    {
-        return new ScreenState(
-            (bool[])_tabStops.Clone(),
-            _rows,
-            _columns,
-            _cursorRow,
-            _cursorColumn,
-            _wrapPending,
-            _savedCursorRow,
-            _savedCursorColumn,
-            _savedWrapPending,
-            _scrollTop,
-            _scrollBottom,
-            _currentStyle,
-            _savedStyle,
-            _currentHyperlink,
-            _savedHyperlink,
-            _modifyOtherKeys,
-            _kittyKeyboardFlags,
-            [.. _kittyKeyboardStack]);
-    }
+    private ScreenState CaptureScreenState(bool cloneLines) => new(
+        cloneLines ? TerminalScreenStore.CloneScreen(_screen) : _screen,
+        (bool[])_tabStops.Clone(),
+        _rows,
+        _columns,
+        CaptureCursor(),
+        _saved,
+        _scrollTop,
+        _scrollBottom,
+        ModifyOtherKeysLevel,
+        KittyKeyboardFlags,
+        [.. _kittyKeyboardStack]);
 
     private void UpdateSyntheticAlternateScreenFromTitle(string previousTitle, string nextTitle)
     {
-        bool nextTitleIsClaude = IsClaudeSyntheticAlternateScreenTitle(nextTitle);
         if (_syntheticAlternateScreenActive)
         {
             // Claude Code renames the window as it works - "◐ Check git status", "◑ Check git
@@ -3657,13 +2609,12 @@ internal sealed partial class AnsiTerminalBuffer
             return;
         }
 
-        if (!nextTitleIsClaude)
+        if (!IsClaudeSyntheticAlternateScreenTitle(nextTitle))
         {
             // The clear was an ordinary one after all, so the rows it moved into the scrollback
             // stay there.
             _clearedScreenScrollbackAppended = 0;
             _pendingSyntheticAlternateScreenBackup = null;
-            _screenStore.ClearPendingPrimaryScreen();
             return;
         }
 
@@ -3672,8 +2623,7 @@ internal sealed partial class AnsiTerminalBuffer
             return;
         }
 
-        _primaryScreenBackup = _pendingSyntheticAlternateScreenBackup ?? CaptureScreenState();
-        _screenStore.PromotePendingOrCapturePrimaryScreen();
+        _primaryScreenBackup = _pendingSyntheticAlternateScreenBackup ?? CaptureScreenState(cloneLines: true);
         _pendingSyntheticAlternateScreenBackup = null;
         TakeBackClearedScreenScrollback();
         _syntheticAlternateScreenActive = true;
@@ -3700,139 +2650,68 @@ internal sealed partial class AnsiTerminalBuffer
         }
     }
 
-    private static bool IsClaudeSyntheticAlternateScreenTitle(string title)
-    {
-        return title.Equals("claude", StringComparison.OrdinalIgnoreCase) ||
-            title.Contains("Claude Code", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsClaudeSyntheticAlternateScreenTitle(string title) =>
+        title.Equals("claude", StringComparison.OrdinalIgnoreCase) ||
+        title.Contains("Claude Code", StringComparison.OrdinalIgnoreCase);
 
     private void ApplySgr(SgrParam[] tokens)
     {
         if (tokens.Length == 0)
         {
             _currentStyle = TerminalStyle.Default;
-            return;
         }
 
         for (int index = 0; index < tokens.Length; index++)
         {
-            int code = tokens[index].Code;
-            switch (code)
+            SgrParam token = tokens[index];
+            int code = token.Code;
+            Color color = default;
+            if (code is 38 or 48 or 58 &&
+                !SgrInterpreter.TryReadExtendedColor(tokens, ref index, _ansiPalette, _defaultForeground, out color))
             {
-                case 0:
-                    _currentStyle = TerminalStyle.Default;
-                    break;
-                case 1:
-                    _currentStyle = _currentStyle with { Bold = true };
-                    break;
-                case 2:
-                    _currentStyle = _currentStyle with { Dim = true };
-                    break;
-                case 3:
-                    _currentStyle = _currentStyle with { Italic = true };
-                    break;
-                case 4:
-                    _currentStyle = _currentStyle with
-                    {
-                        UnderlineStyle = SgrInterpreter.ResolveUnderlineStyle(tokens[index])
-                    };
-                    break;
-                case 5:
-                case 6:
-                    _currentStyle = _currentStyle with { Blink = true };
-                    break;
-                case 7:
-                    _currentStyle = _currentStyle with { Inverse = true };
-                    break;
-                case 8:
-                    _currentStyle = _currentStyle with { Invisible = true };
-                    break;
-                case 9:
-                    _currentStyle = _currentStyle with { Strikethrough = true };
-                    break;
-                case 21:
-                    _currentStyle = _currentStyle with { UnderlineStyle = UnderlineStyle.Double };
-                    break;
-                case 22:
-                    _currentStyle = _currentStyle with { Bold = false, Dim = false };
-                    break;
-                case 23:
-                    _currentStyle = _currentStyle with { Italic = false };
-                    break;
-                case 24:
-                    _currentStyle = _currentStyle with { UnderlineStyle = UnderlineStyle.None };
-                    break;
-                case 25:
-                    _currentStyle = _currentStyle with { Blink = false };
-                    break;
-                case 27:
-                    _currentStyle = _currentStyle with { Inverse = false };
-                    break;
-                case 28:
-                    _currentStyle = _currentStyle with { Invisible = false };
-                    break;
-                case 29:
-                    _currentStyle = _currentStyle with { Strikethrough = false };
-                    break;
-                case 53:
-                    _currentStyle = _currentStyle with { Overline = true };
-                    break;
-                case 55:
-                    _currentStyle = _currentStyle with { Overline = false };
-                    break;
-                case 59:
-                    _currentStyle = _currentStyle with { UnderlineColor = null };
-                    break;
-                case >= 30 and <= 37:
-                    _currentStyle = _currentStyle with { Foreground = _ansiPalette[code - 30] };
-                    break;
-                case 39:
-                    _currentStyle = _currentStyle with { Foreground = null };
-                    break;
-                case >= 40 and <= 47:
-                    _currentStyle = _currentStyle with { Background = _ansiPalette[code - 40] };
-                    break;
-                case 49:
-                    _currentStyle = _currentStyle with { Background = null };
-                    break;
-                case >= 90 and <= 97:
-                    _currentStyle = _currentStyle with { Foreground = _ansiPalette[8 + (code - 90)] };
-                    break;
-                case >= 100 and <= 107:
-                    _currentStyle = _currentStyle with { Background = _ansiPalette[8 + (code - 100)] };
-                    break;
-                case 38:
-                case 48:
-                case 58:
-                    if (SgrInterpreter.TryReadExtendedColor(
-                            tokens,
-                            ref index,
-                            _ansiPalette,
-                            _defaultForeground,
-                            out Color color))
-                    {
-                        if (code == 38)
-                        {
-                            _currentStyle = _currentStyle with { Foreground = color };
-                        }
-                        else if (code == 48)
-                        {
-                            _currentStyle = _currentStyle with { Background = color };
-                        }
-                        else
-                        {
-                            _currentStyle = _currentStyle with { UnderlineColor = color };
-                        }
-                    }
-
-                    break;
+                continue;
             }
+
+            TerminalStyle style = _currentStyle;
+            _currentStyle = code switch
+            {
+                0 => TerminalStyle.Default,
+                1 => style with { Bold = true },
+                2 => style with { Dim = true },
+                3 => style with { Italic = true },
+                4 => style with { UnderlineStyle = SgrInterpreter.ResolveUnderlineStyle(token) },
+                5 or 6 => style with { Blink = true },
+                7 => style with { Inverse = true },
+                8 => style with { Invisible = true },
+                9 => style with { Strikethrough = true },
+                21 => style with { UnderlineStyle = UnderlineStyle.Double },
+                22 => style with { Bold = false, Dim = false },
+                23 => style with { Italic = false },
+                24 => style with { UnderlineStyle = UnderlineStyle.None },
+                25 => style with { Blink = false },
+                27 => style with { Inverse = false },
+                28 => style with { Invisible = false },
+                29 => style with { Strikethrough = false },
+                >= 30 and <= 37 => style with { Foreground = _ansiPalette[code - 30] },
+                38 => style with { Foreground = color },
+                39 => style with { Foreground = null },
+                >= 40 and <= 47 => style with { Background = _ansiPalette[code - 40] },
+                48 => style with { Background = color },
+                49 => style with { Background = null },
+                53 => style with { Overline = true },
+                55 => style with { Overline = false },
+                58 => style with { UnderlineColor = color },
+                59 => style with { UnderlineColor = null },
+                >= 90 and <= 97 => style with { Foreground = _ansiPalette[8 + (code - 90)] },
+                >= 100 and <= 107 => style with { Background = _ansiPalette[8 + (code - 100)] },
+                _ => style
+            };
         }
     }
 
     private static bool[] CreateDefaultTabStops(int columns)
     {
-        var tabStops = new bool[Math.Max(columns, 0)];
+        var tabStops = new bool[columns];
         for (int column = 8; column < tabStops.Length; column += 8)
         {
             tabStops[column] = true;
@@ -3841,75 +2720,38 @@ internal sealed partial class AnsiTerminalBuffer
         return tabStops;
     }
 
-    private int FindNextTabStop(int currentColumn)
+    private void MoveByTabStops(int count, int step)
     {
-        for (int column = Math.Clamp(currentColumn + 1, 0, _columns - 1); column < _columns; column++)
+        int edge = step > 0 ? _columns - 1 : 0;
+        for (; count > 0 && _cursorColumn != edge; count--)
         {
-            if (_tabStops[column])
+            int column = Math.Clamp(_cursorColumn + step, 0, _columns - 1);
+            while (column != edge && !_tabStops[column])
             {
-                return column;
+                column += step;
             }
-        }
 
-        return _columns - 1;
-    }
-
-    private int FindPreviousTabStop(int currentColumn)
-    {
-        for (int column = Math.Clamp(currentColumn - 1, 0, _columns - 1); column >= 0; column--)
-        {
-            if (_tabStops[column])
-            {
-                return column;
-            }
-        }
-
-        return 0;
-    }
-
-    private void MoveToNextTabStop(int count)
-    {
-        int stopCount = Math.Max(count, 1);
-        for (int index = 0; index < stopCount; index++)
-        {
-            _cursorColumn = FindNextTabStop(_cursorColumn);
+            _cursorColumn = column;
         }
     }
 
-    private void MoveToPreviousTabStop(int count)
+    private void SetTabStopAtCursor(bool isStop)
     {
-        int stopCount = Math.Max(count, 1);
-        for (int index = 0; index < stopCount; index++)
+        if ((uint)_cursorColumn < (uint)_tabStops.Length)
         {
-            _cursorColumn = FindPreviousTabStop(_cursorColumn);
-        }
-    }
-
-    private void SetTabStopAtCursor()
-    {
-        if (_cursorColumn >= 0 && _cursorColumn < _tabStops.Length)
-        {
-            _tabStops[_cursorColumn] = true;
+            _tabStops[_cursorColumn] = isStop;
         }
     }
 
     private void ClearTabStops(int mode)
     {
-        switch (mode)
+        if (mode == 0)
         {
-            case 0:
-                if (_cursorColumn >= 0 && _cursorColumn < _tabStops.Length)
-                {
-                    _tabStops[_cursorColumn] = false;
-                }
-
-                break;
-            case 2:
-                Array.Fill(_tabStops, false);
-                break;
-            case 3:
-                Array.Fill(_tabStops, false);
-                break;
+            SetTabStopAtCursor(false);
+        }
+        else if (mode is 2 or 3)
+        {
+            Array.Clear(_tabStops);
         }
     }
 
@@ -3932,26 +2774,19 @@ internal sealed partial class AnsiTerminalBuffer
 
     private void SetDecColm(bool enable132)
     {
-        int targetColumns = enable132 ? 132 : 80;
-        _columns = Math.Max(targetColumns, MinColumns);
-        _historyReflowPending = _historyReflowPending || _scrollback.Count > 0;
-        _screenStore.ReplaceScreen(TerminalReflowCalculator.ResizeScreenBuffer(
-            _screen,
-            _rows,
-            _screen[0].Cells.Length,
-            _rows,
-            _columns,
-            preserveBottomRows: false));
+        _columns = enable132 ? 132 : 80;
+        IsHistoryReflowPending |= _scrollback.Count > 0;
+        _screenStore.ReplaceScreen(_screen.ConvertAll(line =>
+        {
+            var blank = new TerminalLine(_columns, _currentStyle) { LineSize = line.LineSize };
+            TerminalReflowImages.CopyClamped(line, blank, _columns);
+            return blank;
+        }));
         _tabStops = CreateDefaultTabStops(_columns);
         _cursorRow = 0;
         _cursorColumn = 0;
         _wrapPending = false;
         ResetMargins();
-        for (int row = 0; row < _rows; row++)
-        {
-            ClearEntireLine(row);
-        }
-
         ResetScreenRenderCache();
     }
 
@@ -3973,127 +2808,35 @@ internal sealed partial class AnsiTerminalBuffer
         MoveCursorHome();
     }
 
-    private void InsertLines(int count)
-    {
-        _screenStore.InsertLines(
-            _cursorRow,
-            _scrollTop,
-            _scrollBottom,
-            count,
-            _columns,
-            _currentStyle);
-    }
+    private void InsertCharacters(int count) =>
+        _screenStore.InsertCharacters(_cursorRow, _cursorColumn, RightLimit + 1, count, _currentStyle);
 
-    private void DeleteLines(int count)
-    {
-        _screenStore.DeleteLines(
-            _cursorRow,
-            _scrollTop,
-            _scrollBottom,
-            count,
-            _columns,
-            _currentStyle);
-    }
+    private void ScrollLeft(int count) =>
+        _screenStore.ScrollLeft(TopLimit, BottomLimit, LeftLimit, RightLimit + 1, count, _currentStyle);
 
-    private void InsertCharacters(int count)
-    {
-        int rightLimit = _leftRightMarginEnabled ? _rightMargin + 1 : _columns;
-        _screenStore.InsertCharacters(_cursorRow, _cursorColumn, rightLimit, count, _currentStyle);
-    }
+    private void ScrollRight(int count) =>
+        _screenStore.ScrollRight(TopLimit, BottomLimit, LeftLimit, RightLimit + 1, count, _currentStyle);
 
-    private void ScrollLeft(int count)
-    {
-        _screenStore.ScrollLeft(
-            GetTopRowLimit(),
-            GetBottomRowLimit(),
-            _leftRightMarginEnabled ? _leftMargin : 0,
-            _leftRightMarginEnabled ? _rightMargin + 1 : _columns,
-            count,
-            _currentStyle);
-    }
-
-    private void ScrollRight(int count)
-    {
-        _screenStore.ScrollRight(
-            GetTopRowLimit(),
-            GetBottomRowLimit(),
-            _leftRightMarginEnabled ? _leftMargin : 0,
-            _leftRightMarginEnabled ? _rightMargin + 1 : _columns,
-            count,
-            _currentStyle);
-    }
-
-    private void InsertColumns(int count)
-    {
-        _screenStore.InsertColumns(
-            GetTopRowLimit(),
-            GetBottomRowLimit(),
-            _leftRightMarginEnabled ? _leftMargin : 0,
-            _leftRightMarginEnabled ? _rightMargin + 1 : _columns,
-            count,
-            _currentStyle);
-    }
-
-    private void DeleteColumns(int count)
-    {
-        _screenStore.DeleteColumns(
-            GetTopRowLimit(),
-            GetBottomRowLimit(),
-            _leftRightMarginEnabled ? _leftMargin : 0,
-            _leftRightMarginEnabled ? _rightMargin + 1 : _columns,
-            count,
-            _currentStyle);
-    }
-
-    private void DeleteCharacters(int count)
-    {
-        int rightLimit = _leftRightMarginEnabled ? _rightMargin + 1 : _columns;
-        _screenStore.DeleteCharacters(_cursorRow, _cursorColumn, rightLimit, count, _currentStyle);
-    }
-
-    private void EraseCharacters(int count)
-    {
-        _screenStore.EraseCharacters(_cursorRow, _cursorColumn, count, _columns, _currentStyle);
-    }
-
-    private void ClearDisplay(int mode, bool selective = false)
+    private void ClearDisplay(int mode, bool selective)
     {
         switch (mode)
         {
+            // Erasing also removes the images the erased cells carried; ESC[H ESC[J is a common
+            // full-screen clear, and leaving images behind would also keep those rows non-blank forever.
             case 0:
                 ClearLine(0, selective);
-                for (int row = _cursorRow + 1; row < _rows; row++)
-                {
-                    ClearEntireLine(row, selective);
-                }
-
+                ClearRows(_cursorRow + 1, _rows, selective);
                 if (!selective)
                 {
-                    // Erase-below also removes the images the erased cells carried; ESC[H ESC[J is
-                    // a common full-screen clear, and leaving images behind would also keep those
-                    // rows non-blank forever.
                     _screenStore.ClearImages(_cursorRow, _cursorColumn, _columns);
-                    for (int row = _cursorRow + 1; row < _rows; row++)
-                    {
-                        _screenStore.ClearImages(row);
-                    }
                 }
 
                 break;
             case 1:
-                for (int row = 0; row < _cursorRow; row++)
-                {
-                    ClearEntireLine(row, selective);
-                }
-
+                ClearRows(0, _cursorRow, selective);
                 ClearLine(1, selective);
                 if (!selective)
                 {
-                    for (int row = 0; row < _cursorRow; row++)
-                    {
-                        _screenStore.ClearImages(row);
-                    }
-
                     _screenStore.ClearImages(_cursorRow, 0, _cursorColumn + 1);
                 }
 
@@ -4106,63 +2849,41 @@ internal sealed partial class AnsiTerminalBuffer
                     _cursorUnplacedSinceEraseAll = true;
                 }
 
-                for (int row = 0; row < _rows; row++)
-                {
-                    ClearEntireLine(row, selective);
-                }
-
-                if (!selective)
-                {
-                    _screenStore.ClearImages();
-                }
-
+                ClearRows(0, _rows, selective);
                 break;
             case 3:
                 CaptureSyntheticAlternateScreenCandidate();
                 ClearScrollback();
-                for (int row = 0; row < _rows; row++)
-                {
-                    ClearEntireLine(row, selective);
-                }
-
-                if (!selective)
-                {
-                    _screenStore.ClearImages();
-                }
-
+                ClearRows(0, _rows, selective);
                 break;
         }
     }
 
-    private void ClearLine(int mode, bool selective = false)
+    private void ClearLine(int mode, bool selective)
     {
-        int rightLimit = _leftRightMarginEnabled ? _rightMargin + 1 : _columns;
-        int leftLimit = _leftRightMarginEnabled ? _leftMargin : 0;
-        switch (mode)
+        if (mode is 0 or 1 or 2)
         {
-            case 0:
-                _screenStore.FillRange(_cursorRow, _cursorColumn, rightLimit, _columns, _currentStyle, selective: selective);
-                break;
-            case 1:
-                _screenStore.FillRange(_cursorRow, leftLimit, _cursorColumn + 1, _columns, _currentStyle, selective: selective);
-                break;
-            case 2:
-                _screenStore.FillRange(_cursorRow, leftLimit, rightLimit, _columns, _currentStyle, selective: selective);
-                break;
+            _screenStore.FillRange(
+                _cursorRow,
+                mode == 0 ? _cursorColumn : LeftLimit,
+                mode == 1 ? _cursorColumn + 1 : RightLimit + 1,
+                _columns,
+                _currentStyle,
+                selective: selective);
         }
     }
 
-    private void ClearEntireLine(int row, bool selective = false)
+    private void ClearRows(int start, int endExclusive, bool selective)
     {
-        _screenStore.FillRange(row, 0, _columns, _columns, _currentStyle, clearWrapped: true, selective: selective);
+        for (int row = start; row < endExclusive; row++)
+        {
+            _screenStore.FillRange(row, 0, _columns, _columns, _currentStyle, clearWrapped: true, selective: selective);
+            if (!selective)
+            {
+                _screenStore.ClearImages(row, 0, int.MaxValue);
+            }
+        }
     }
-
-    private void SetCharacterProtection(int parameter)
-    {
-        _currentStyle = _currentStyle with { Protected = parameter == 1 };
-    }
-
-    private int GetCharacterProtectionParameter() => _currentStyle.Protected ? 1 : 0;
 
     private void PutText(string text, int width)
     {
@@ -4181,18 +2902,16 @@ internal sealed partial class AnsiTerminalBuffer
 
         if (normalizedWidth == 2 && _cursorColumn == _columns - 1)
         {
-            if (_autoWrapEnabled)
-            {
-                // 右端の 1 桁は詰め物。折り返し直しでは文字として運ばない（conhost の DoubleBytePadded）。
-                _screenStore.PadRowEnd(_cursorRow, _cursorColumn, _currentStyle);
-                _screen[_cursorRow].MarkWrappedWithPadding();
-                _cursorColumn = 0;
-                MoveDownAndScrollIfNeeded();
-            }
-            else
+            if (!_autoWrapEnabled)
             {
                 return;
             }
+
+            // 右端の 1 桁は詰め物。折り返し直しでは文字として運ばない（conhost の DoubleBytePadded）。
+            _screenStore.PadRowEnd(_cursorRow, _cursorColumn, _currentStyle);
+            _screen[_cursorRow].MarkWrappedWithPadding();
+            _cursorColumn = 0;
+            MoveDownAndScrollIfNeeded();
         }
 
         if (_insertMode)
@@ -4201,34 +2920,8 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         StampLineWritten(_screen[_cursorRow]);
-        _screenStore.PlaceCell(
-            _cursorRow,
-            _cursorColumn,
-            text,
-            normalizedWidth,
-            _columns,
-            _currentStyle,
-            _currentHyperlink);
-
-        if (normalizedWidth == 2)
-        {
-            if (_cursorColumn + 1 >= _columns)
-            {
-                _cursorColumn = _columns - 1;
-                _wrapPending = _autoWrapEnabled;
-                _lastPrintedClusterText = text;
-                _lastPrintedClusterWidth = normalizedWidth;
-                return;
-            }
-        }
-
-        _cursorColumn += normalizedWidth;
-        if (_cursorColumn >= _columns)
-        {
-            _cursorColumn = _columns - 1;
-            _wrapPending = _autoWrapEnabled;
-        }
-
+        _screenStore.PlaceCell(_cursorRow, _cursorColumn, text, normalizedWidth, _columns, _currentStyle, _currentHyperlink);
+        AdvanceCursorTo(_cursorColumn + normalizedWidth);
         _lastPrintedClusterText = text;
         _lastPrintedClusterWidth = normalizedWidth;
     }
@@ -4236,22 +2929,18 @@ internal sealed partial class AnsiTerminalBuffer
     private void AppendCombiningRune(Rune rune)
     {
         TerminalLine targetLine = _screen[_cursorRow];
-        int targetColumn = _cursorColumn > 0 ? _cursorColumn - 1 : FindLastOccupiedColumn(targetLine);
-
-        if (targetColumn < 0)
+        int targetColumn = _cursorColumn > 0 ? _cursorColumn - 1 : TerminalReflowCalculator.FindLastOccupiedColumn(targetLine);
+        if (targetColumn < 0 && _cursorRow > 0 && _screen[_cursorRow - 1].IsWrapped)
         {
             // Cursor is at column 0 with no previous character on this line.
             // After an autowrap the base character sits at the end of the previous row.
-            if (_cursorRow > 0 && _screen[_cursorRow - 1].IsWrapped)
-            {
-                targetLine = _screen[_cursorRow - 1];
-                targetColumn = FindLastOccupiedColumn(targetLine);
-            }
+            targetLine = _screen[_cursorRow - 1];
+            targetColumn = TerminalReflowCalculator.FindLastOccupiedColumn(targetLine);
+        }
 
-            if (targetColumn < 0)
-            {
-                return;
-            }
+        if (targetColumn < 0)
+        {
+            return;
         }
 
         while (targetColumn > 0 && targetLine.Cells[targetColumn].IsContinuation)
@@ -4259,57 +2948,57 @@ internal sealed partial class AnsiTerminalBuffer
             targetColumn--;
         }
 
-        TerminalCell cell = targetLine.Cells[targetColumn];
-        string clusterText = cell.Text + rune.ToString();
-        int clusterWidth = UnicodeWidth.GetGraphemeWidth(clusterText);
-        int normalizedWidth = Math.Clamp(clusterWidth, 1, 2);
-        targetLine.Cells[targetColumn] = cell with
-        {
-            Text = clusterText,
-            Width = normalizedWidth
-        };
-        _lastPrintedClusterText = clusterText;
-        _lastPrintedClusterWidth = normalizedWidth;
+        string text = targetLine.Cells[targetColumn].Text + rune;
+        ReplaceCluster(targetLine, targetColumn, text, UnicodeWidth.GetGraphemeWidth(text));
+    }
 
-        if (cell.Width == 1 && normalizedWidth == 2 && targetColumn + 1 < _columns)
+    /// <summary>Rewrites the text of the glyph at <paramref name="column"/>, widening or narrowing the
+    /// cells it takes and moving the cursor along when it is on the same line.</summary>
+    private void ReplaceCluster(TerminalLine line, int column, string text, int width)
+    {
+        TerminalCell cell = line.Cells[column];
+        width = Math.Clamp(width, 1, 2);
+        line.Cells[column] = cell with { Text = text, Width = width };
+        _lastPrintedClusterText = text;
+        _lastPrintedClusterWidth = width;
+        if (width == cell.Width || column + 1 >= _columns)
+        {
+            return;
+        }
+
+        // A combining selector can arrive after the base character has already advanced the cursor.
+        // Only move the cursor when the affected cluster is on the current line; a base character at
+        // the end of a wrapped line must not move a cursor that is already on the next row.
+        bool isCursorLine = ReferenceEquals(line, _screen[_cursorRow]);
+        if (cell.Width == 1)
         {
             // The cell being taken over may be the lead of another wide glyph; break that glyph
             // first or its continuation is left standing alone and the line grows a cell.
-            TerminalScreenStore.BreakWideCellAt(targetLine, targetColumn + 2, _currentStyle);
-            targetLine.Cells[targetColumn + 1] = new TerminalCell(
-                string.Empty,
-                cell.Style,
-                cell.Hyperlink,
-                IsContinuation: true,
-                Width: 0);
-
-            // A combining selector can arrive after the base character has already advanced the
-            // cursor. Only move the cursor when the affected cluster is on the current line; a base
-            // character at the end of a wrapped line must not move a cursor that is already on the
-            // next row.
-            if (ReferenceEquals(targetLine, _screen[_cursorRow]))
+            TerminalScreenStore.BreakWideCellAt(line, column + 2, _currentStyle);
+            line.Cells[column + 1] = line.Cells[column].ContinuationOf();
+            if (isCursorLine)
             {
-                int nextColumn = Math.Max(_cursorColumn, targetColumn + 2);
-                if (nextColumn >= _columns)
-                {
-                    _cursorColumn = _columns - 1;
-                    _wrapPending = _autoWrapEnabled;
-                }
-                else
-                {
-                    _cursorColumn = nextColumn;
-                }
+                AdvanceCursorTo(Math.Max(_cursorColumn, column + 2));
             }
         }
-        else if (cell.Width == 2 && normalizedWidth == 1 && targetColumn + 1 < _columns &&
-            targetLine.Cells[targetColumn + 1].IsContinuation)
+        else if (cell.Width == 2 && line.Cells[column + 1].IsContinuation)
         {
-            targetLine.Cells[targetColumn + 1] = CreateBlankCell(cell.Style);
-            if (ReferenceEquals(targetLine, _screen[_cursorRow]) && _cursorColumn > targetColumn + 1)
+            line.Cells[column + 1] = TerminalCell.CreateBlank(cell.Style);
+            if (isCursorLine && _cursorColumn > column + 1)
             {
-                _cursorColumn = targetColumn + 1;
+                _cursorColumn = column + 1;
                 _wrapPending = false;
             }
+        }
+    }
+
+    /// <summary>Moves the cursor right past text just written; past the last column it stays there with the wrap pending.</summary>
+    private void AdvanceCursorTo(int column)
+    {
+        _cursorColumn = Math.Min(column, _columns - 1);
+        if (column >= _columns)
+        {
+            _wrapPending = _autoWrapEnabled;
         }
     }
 
@@ -4318,34 +3007,28 @@ internal sealed partial class AnsiTerminalBuffer
         if (_pendingClusterText.Length > 0)
         {
             AppendPendingClusterRune(rune);
-            return;
         }
-
-        AppendCombiningRune(rune);
-    }
-
-    private void StartPendingCluster(Rune rune)
-    {
-        ClearPendingCluster();
-        AppendRuneToPendingCluster(rune);
-        _pendingClusterJoinNext = false;
-        _pendingClusterRegionalIndicatorCount = IsRegionalIndicator(rune) ? 1 : 0;
+        else
+        {
+            AppendCombiningRune(rune);
+        }
     }
 
     private void AppendPendingClusterRune(Rune rune)
     {
-        AppendRuneToPendingCluster(rune);
-        _pendingClusterJoinNext = IsZeroWidthJoiner(rune);
+        Span<char> units = stackalloc char[2];
+        _pendingClusterText.Append(units[..rune.EncodeToUtf16(units)]);
+        _pendingClusterJoinNext = rune.Value == ZeroWidthJoiner;
         _pendingClusterRegionalIndicatorCount = IsRegionalIndicator(rune)
             ? _pendingClusterRegionalIndicatorCount + 1
             : 0;
     }
 
-    private bool ShouldAppendToPendingCluster(Rune rune)
-    {
-        return _pendingClusterJoinNext ||
-            (IsRegionalIndicator(rune) && _pendingClusterRegionalIndicatorCount == 1);
-    }
+    private const char ZeroWidthJoiner = '\u200D';
+
+    private bool ShouldAppendToPendingCluster(Rune rune) =>
+        _pendingClusterJoinNext ||
+        (IsRegionalIndicator(rune) && _pendingClusterRegionalIndicatorCount == 1);
 
     private void FlushPendingCluster()
     {
@@ -4361,8 +3044,7 @@ internal sealed partial class AnsiTerminalBuffer
         string clusterText = _pendingClusterText.Length == 1
             ? SingleCharText(_pendingClusterText[0])
             : _pendingClusterText.ToString();
-        int clusterWidth = UnicodeWidth.GetGraphemeWidth(clusterText);
-        PutText(clusterText, clusterWidth);
+        PutText(clusterText, UnicodeWidth.GetGraphemeWidth(clusterText));
         ClearPendingCluster();
     }
 
@@ -4370,22 +3052,7 @@ internal sealed partial class AnsiTerminalBuffer
     /// so sharing is safe). Filled lazily; a race only builds the same string twice.</summary>
     private static readonly string?[] SingleCharTexts = new string?[char.MaxValue + 1];
 
-    internal static string SingleCharText(char c) => c is >= PrintableAsciiMin and <= PrintableAsciiMax
-        ? PrintableAsciiStrings[c - PrintableAsciiMin]
-        : SingleCharTexts[c] ??= c.ToString();
-
-    private void AppendRuneToPendingCluster(Rune rune)
-    {
-        if (rune.IsBmp)
-        {
-            _pendingClusterText.Append((char)rune.Value);
-            return;
-        }
-
-        Span<char> units = stackalloc char[2];
-        int length = rune.EncodeToUtf16(units);
-        _pendingClusterText.Append(units[..length]);
-    }
+    internal static string SingleCharText(char c) => SingleCharTexts[c] ??= c.ToString();
 
     private void ClearPendingCluster()
     {
@@ -4396,185 +3063,59 @@ internal sealed partial class AnsiTerminalBuffer
 
     private bool TryExtendPreviousCluster(Rune rune)
     {
-        int targetColumn = FindPreviousClusterColumn();
-        if (targetColumn < 0)
+        if (_cursorColumn <= 0)
         {
             return false;
         }
 
         TerminalLine line = _screen[_cursorRow];
-        TerminalCell cell = line.Cells[targetColumn];
-        if (!ShouldExtendRenderedCluster(cell.Text, rune))
+        int column = Math.Min(_cursorColumn - 1, _columns - 1);
+        while (column > 0 && line.Cells[column].IsContinuation)
+        {
+            column--;
+        }
+
+        TerminalCell cell = line.Cells[column];
+        if (cell.HasBlankText ||
+            !(EndsWithZeroWidthJoiner(cell.Text) || IsRegionalIndicator(rune) && CountRegionalIndicators(cell.Text) == 1))
         {
             return false;
         }
 
-        string clusterText = cell.Text + rune.ToString();
-        int clusterWidth = UnicodeWidth.GetGraphemeWidth(clusterText);
-        int normalizedWidth = Math.Clamp(Math.Max(cell.Width, clusterWidth), 1, 2);
-        line.Cells[targetColumn] = cell with
-        {
-            Text = clusterText,
-            Width = normalizedWidth
-        };
-        _lastPrintedClusterText = line.Cells[targetColumn].Text;
-        _lastPrintedClusterWidth = normalizedWidth;
-
-        if (cell.Width == 1 && normalizedWidth == 2 && targetColumn + 1 < _columns)
-        {
-            // The cell being taken over may be the lead of another wide glyph; break that glyph
-            // first or its continuation is left standing alone and the line grows a cell.
-            TerminalScreenStore.BreakWideCellAt(line, targetColumn + 2, _currentStyle);
-            line.Cells[targetColumn + 1] = new TerminalCell(
-                string.Empty,
-                cell.Style,
-                cell.Hyperlink,
-                IsContinuation: true,
-                Width: 0);
-            int nextColumn = Math.Max(_cursorColumn, targetColumn + 2);
-            if (nextColumn >= _columns)
-            {
-                _cursorColumn = _columns - 1;
-                _wrapPending = _autoWrapEnabled;
-            }
-            else
-            {
-                _cursorColumn = nextColumn;
-            }
-        }
-
+        string text = cell.Text + rune;
+        ReplaceCluster(line, column, text, Math.Max(cell.Width, UnicodeWidth.GetGraphemeWidth(text)));
         return true;
     }
 
     private void RepeatLastPrintedCluster(int count)
     {
-        if (string.IsNullOrEmpty(_lastPrintedClusterText))
-        {
-            return;
-        }
-
-        int repeatCount = Math.Max(count, 1);
-        for (int index = 0; index < repeatCount; index++)
+        for (int index = 0; _lastPrintedClusterText.Length > 0 && index < count; index++)
         {
             PutText(_lastPrintedClusterText, _lastPrintedClusterWidth);
         }
     }
 
-    private int FindPreviousClusterColumn()
-    {
-        if (_cursorColumn <= 0)
-        {
-            return -1;
-        }
+    private static bool EndsWithZeroWidthJoiner(string text) => text.EndsWith(ZeroWidthJoiner);
 
-        int targetColumn = Math.Min(_cursorColumn - 1, _columns - 1);
-        TerminalLine line = _screen[_cursorRow];
-        while (targetColumn > 0 && line.Cells[targetColumn].IsContinuation)
-        {
-            targetColumn--;
-        }
-
-        TerminalCell cell = line.Cells[targetColumn];
-        return string.IsNullOrEmpty(cell.Text) || cell.Text == " " ? -1 : targetColumn;
-    }
-
-    private static bool ShouldExtendRenderedCluster(string text, Rune rune)
-    {
-        return EndsWithZeroWidthJoiner(text) ||
-            (IsRegionalIndicator(rune) && CountRegionalIndicators(text) == 1);
-    }
-
-    private static bool EndsWithZeroWidthJoiner(string text)
-    {
-        return TryGetLastRune(text, out Rune lastRune) && IsZeroWidthJoiner(lastRune);
-    }
-
-    private static int CountRegionalIndicators(string text)
-    {
-        int count = 0;
-        for (int index = 0; index < text.Length;)
-        {
-            if (!Rune.TryGetRuneAt(text, index, out Rune rune))
-            {
-                break;
-            }
-
-            if (IsRegionalIndicator(rune))
-            {
-                count++;
-            }
-
-            index += rune.Utf16SequenceLength;
-        }
-
-        return count;
-    }
-
-    private static bool TryGetLastRune(string text, out Rune rune)
-    {
-        for (int index = text.Length - 1; index >= 0; index--)
-        {
-            if (Rune.TryGetRuneAt(text, index, out rune))
-            {
-                return true;
-            }
-        }
-
-        rune = default;
-        return false;
-    }
-
-    private int FindPreviousOccupiedColumn() => FindLastOccupiedColumn(_screen[_cursorRow]);
-
-    private static int FindLastOccupiedColumn(TerminalLine line)
-    {
-        for (int column = line.Cells.Length - 1; column >= 0; column--)
-        {
-            if (!string.IsNullOrEmpty(line.Cells[column].Text) && line.Cells[column].Text != " ")
-            {
-                return column;
-            }
-        }
-
-        return -1;
-    }
+    private static int CountRegionalIndicators(string text) => text.EnumerateRunes().Count(IsRegionalIndicator);
 
     private void MoveDownAndScrollIfNeeded()
     {
         if (_cursorRow == _scrollBottom)
         {
-            ScrollUpRegion(1, _scrollTop, _scrollBottom);
-            return;
+            ScrollUpRegion(1);
         }
-
-        _cursorRow = Math.Min(_rows - 1, _cursorRow + 1);
-    }
-
-    // C0 line feeds (LF / VT / FF). When LNM (mode 20) is set they also carry the cursor to column 0.
-    private void LineFeed()
-    {
-        MoveDownAndScrollIfNeeded();
-        if (_lineFeedNewlineMode)
+        else
         {
-            _cursorColumn = 0;
+            _cursorRow = Math.Min(_rows - 1, _cursorRow + 1);
         }
-    }
-
-    private int GetTopRowLimit()
-    {
-        return _originMode ? _scrollTop : 0;
-    }
-
-    private int GetBottomRowLimit()
-    {
-        return _originMode ? _scrollBottom : _rows - 1;
     }
 
     private void MoveCursorHome()
     {
         _cursorUnplacedSinceEraseAll = false;
-        ClearWrapPending();
-        _cursorRow = GetTopRowLimit();
+        _wrapPending = false;
+        _cursorRow = TopLimit;
         _cursorColumn = _originMode && _leftRightMarginEnabled ? _leftMargin : 0;
     }
 
@@ -4585,125 +3126,59 @@ internal sealed partial class AnsiTerminalBuffer
         // ConPTY follows pwsh's Ctrl+L (ESC[2J) with a blank repaint — ESC[H, then ESC[K and a line feed
         // per row, ending on the bottom row — before the new prompt's marks; treating that ESC[H as a
         // placement put the prompt's A on the bottom row while the prompt itself was drawn at the top.
-        if (Math.Max(rowParameter, 1) != 1 || Math.Max(columnParameter, 1) != 1 || _originMode)
+        if (rowParameter != 1 || columnParameter != 1 || _originMode)
         {
             _cursorUnplacedSinceEraseAll = false;
         }
 
-        int rowOffset = Math.Max(rowParameter, 1) - 1;
-        int baseRow = _originMode ? _scrollTop : 0;
-        int maxRow = _originMode ? _scrollBottom : _rows - 1;
-        _cursorRow = Math.Clamp(baseRow + rowOffset, baseRow, maxRow);
-        int colBase = _originMode && _leftRightMarginEnabled ? _leftMargin : 0;
-        int colMax = _originMode && _leftRightMarginEnabled ? _rightMargin : _columns - 1;
-        _cursorColumn = Math.Clamp(colBase + Math.Max(columnParameter, 1) - 1, colBase, colMax);
+        PlaceCursorRow(rowParameter);
+        int left = _originMode ? LeftLimit : 0;
+        _cursorColumn = Math.Clamp(left + columnParameter - 1, left, _originMode ? RightLimit : _columns - 1);
     }
 
-    private void SetCursorRow(int rowParameter)
-    {
-        _cursorUnplacedSinceEraseAll = false;
-        int rowOffset = Math.Max(rowParameter, 1) - 1;
-        int baseRow = _originMode ? _scrollTop : 0;
-        int maxRow = _originMode ? _scrollBottom : _rows - 1;
-        _cursorRow = Math.Clamp(baseRow + rowOffset, baseRow, maxRow);
-    }
+    private void PlaceCursorRow(int rowParameter) =>
+        _cursorRow = Math.Clamp(TopLimit + rowParameter - 1, TopLimit, BottomLimit);
 
-    private void ScrollUpRegion(int lines, int top, int bottom)
+    private void ScrollUpRegion(int lines)
     {
-        bool appendToScrollback = _primaryScreenBackup is null && top == 0 && bottom == _rows - 1;
-        int previousScrollbackCount = _scrollback.Count;
-        int appendedCount = appendToScrollback ? Math.Clamp(lines, 1, bottom - top + 1) : 0;
-        TerminalScreenMutation mutation = _screenStore.ScrollUp(
-            lines,
-            top,
-            bottom,
-            _columns,
-            _currentStyle,
-            appendToScrollback);
-        if (mutation.ScrollbackChanged)
+        bool appendToScrollback = _primaryScreenBackup is null && _scrollTop == 0 && _scrollBottom == _rows - 1;
+        _screenStore.ScrollUp(lines, _scrollTop, _scrollBottom, _columns, _currentStyle, appendToScrollback);
+        if (appendToScrollback)
         {
-            UpdateAppendedScrollbackRenderCache(previousScrollbackCount, appendedCount);
-            _renderCacheDirty = true;
+            UpdateAppendedScrollbackRenderCache(Math.Clamp(lines, 1, _rows));
         }
     }
 
-    private void UpdateAppendedScrollbackRenderCache(int previousCount, int appendedCount)
+    private void UpdateAppendedScrollbackRenderCache(int appendedCount)
     {
-        int newCount = _scrollback.Count;
-        int actualAppendedCount = Math.Min(appendedCount, newCount);
-        int retainedPreviousCount = newCount - actualAppendedCount;
-        int expectedPreviousCount = Math.Min(previousCount, retainedPreviousCount);
-        int evictedCount = Math.Max(0, _scrollbackRenderCache.Count - expectedPreviousCount);
-        if (evictedCount > 0)
-        {
-            _scrollbackRenderCache.RemoveRange(0, evictedCount);
-        }
-
-        for (int index = expectedPreviousCount; index < newCount; index++)
+        int kept = Math.Max(0, _scrollback.Count - appendedCount);
+        _scrollbackRenderCache.RemoveRange(0, Math.Max(0, _scrollbackRenderCache.Count - kept));
+        for (int index = _scrollbackRenderCache.Count; index < _scrollback.Count; index++)
         {
             _scrollbackRenderCache.Add(CreateScrollbackSnapshot(_scrollback[index]));
         }
 
+        _renderCacheDirty = true;
         _scrollbackCombinedCacheDirty = true;
     }
 
-    private void ScrollDownRegion(int lines, int top, int bottom)
-    {
-        _screenStore.ScrollDown(lines, top, bottom, _columns, _currentStyle);
-    }
+    private void ScrollDownRegion(int lines) =>
+        _screenStore.ScrollDown(lines, _scrollTop, _scrollBottom, _columns, _currentStyle);
 
-    private int FindLastVisibleScreenRow(bool showCursor)
-    {
-        int lastNonEmptyRow = 0;
-        for (int row = _rows - 1; row >= 0; row--)
-        {
-            if (!IsLineBlank(_screen[row]))
-            {
-                lastNonEmptyRow = row;
-                break;
-            }
-        }
-
-        if (showCursor && _cursorVisible)
-        {
-            lastNonEmptyRow = Math.Max(lastNonEmptyRow, _cursorRow);
-        }
-
-        return lastNonEmptyRow;
-    }
+    private int FindLastVisibleScreenRow(bool showCursor) =>
+        Math.Max(FindLastContentRow(_screen), showCursor && CursorVisible ? _cursorRow : 0);
 
     private int GetLastRenderedScreenRow(bool showCursor)
     {
-        if (_primaryScreenBackup is not null)
-        {
-            return _rows - 1;
-        }
-
         // Once output has scrolled into the scrollback, render the active screen at full
         // height so a cleared screen (Ctrl+L / ESC[2J) pushes the scrollback above the
         // viewport instead of leaving stale history glued beneath the prompt. With an empty
         // scrollback (fresh session) keep trimming trailing blanks to avoid a large blank gap.
-        if (_scrollback.Count > 0)
-        {
-            return _rows - 1;
-        }
-
-        return FindLastVisibleScreenRow(showCursor);
+        return IsAlternateScreenActive || _scrollback.Count > 0 ? _rows - 1 : FindLastVisibleScreenRow(showCursor);
     }
 
     /// <summary>Index of the last non-blank line, ignoring the trailing blank rows; -1 when every line is blank.</summary>
-    private static int FindLastContentRow(List<TerminalLine> lines)
-    {
-        for (int row = lines.Count - 1; row >= 0; row--)
-        {
-            if (!IsLineBlank(lines[row]))
-            {
-                return row;
-            }
-        }
-
-        return -1;
-    }
+    private static int FindLastContentRow(List<TerminalLine> lines) => lines.FindLastIndex(line => !IsLineBlank(line));
 
     private static bool IsLineBlank(TerminalLine line)
     {
@@ -4722,22 +3197,6 @@ internal sealed partial class AnsiTerminalBuffer
         }
 
         return true;
-    }
-
-    private static string ExtractLineText(TerminalLine line)
-    {
-        return TerminalLineSnapshotBuilder.ExtractPlainText(line);
-    }
-
-    private static void AppendPlainTextLine(StringBuilder builder, TerminalLine line, ref bool isFirstLine)
-    {
-        if (!isFirstLine)
-        {
-            builder.AppendLine();
-        }
-
-        isFirstLine = false;
-        builder.Append(ExtractLineText(line).TrimEnd());
     }
 
     private TerminalRenderLineSnapshot CreateLineSnapshot(TerminalLine line, int cursorColumn, bool showCursor)
@@ -4838,120 +3297,48 @@ internal sealed partial class AnsiTerminalBuffer
         decorations.Add(new TextDecoration(TextDecorationLocation.Underline, pen, 0, TextDecorationUnit.FontRecommended, TextDecorationUnit.FontRecommended));
     }
 
-    private static void CopyPalette(IReadOnlyList<Color> source, Color[] destination)
-    {
-        for (int index = 0; index < destination.Length; index++)
-        {
-            destination[index] = source[index];
-        }
-    }
+    /// <summary>DEC Special Graphics for 0x5F..0x7E: line drawing and a few symbols.</summary>
+    private const string DecSpecialGraphics =
+        "\u00A0\u25C6\u2592\u2409\u240C\u240D\u240A\u00B0\u00B1\u2424\u240B\u2518\u2510\u250C\u2514\u253C" +
+        "\u23BA\u23BB\u2500\u23BC\u23BD\u251C\u2524\u2534\u252C\u2502\u2264\u2265\u03C0\u2260\u00A3\u00B7";
 
-    private static TerminalCell CreateBlankCell(TerminalStyle style)
-    {
-        return new TerminalCell(" ", style, Hyperlink: null, IsContinuation: false, Width: 1);
-    }
+    private Rune MapActiveRune(Rune rune) =>
+        rune.Value is >= 0x5F and <= 0x7E && GetActiveCharacterSet() == TerminalCharacterSet.DecSpecialGraphics
+            ? new Rune(DecSpecialGraphics[rune.Value - 0x5F])
+            : rune;
 
-    private Rune MapActiveRune(Rune rune)
-    {
-        if (!rune.IsAscii || GetActiveCharacterSet() != TerminalCharacterSet.DecSpecialGraphics)
-        {
-            return rune;
-        }
-
-        return rune.Value switch
-        {
-            0x005F => new Rune(0x00A0),
-            0x0060 => new Rune(0x25C6),
-            0x0061 => new Rune(0x2592),
-            0x0062 => new Rune(0x2409),
-            0x0063 => new Rune(0x240C),
-            0x0064 => new Rune(0x240D),
-            0x0065 => new Rune(0x240A),
-            0x0066 => new Rune(0x00B0),
-            0x0067 => new Rune(0x00B1),
-            0x0068 => new Rune(0x2424),
-            0x0069 => new Rune(0x240B),
-            0x006A => new Rune(0x2518),
-            0x006B => new Rune(0x2510),
-            0x006C => new Rune(0x250C),
-            0x006D => new Rune(0x2514),
-            0x006E => new Rune(0x253C),
-            0x006F => new Rune(0x23BA),
-            0x0070 => new Rune(0x23BB),
-            0x0071 => new Rune(0x2500),
-            0x0072 => new Rune(0x23BC),
-            0x0073 => new Rune(0x23BD),
-            0x0074 => new Rune(0x251C),
-            0x0075 => new Rune(0x2524),
-            0x0076 => new Rune(0x2534),
-            0x0077 => new Rune(0x252C),
-            0x0078 => new Rune(0x2502),
-            0x0079 => new Rune(0x2264),
-            0x007A => new Rune(0x2265),
-            0x007B => new Rune(0x03C0),
-            0x007C => new Rune(0x2260),
-            0x007D => new Rune(0x00A3),
-            0x007E => new Rune(0x00B7),
-            _ => rune
-        };
-    }
-
-    private TerminalCharacterSet GetActiveCharacterSet()
-    {
+    private TerminalCharacterSet GetActiveCharacterSet() =>
         // A pending single shift (SS2/SS3) overrides the locking-shift level for one graphic character;
         // it is consumed in ProcessRune after the character is mapped.
-        int level = _singleShift >= 0 ? _singleShift : _glLevel;
-        return level switch
-        {
-            1 => _g1CharacterSet,
-            2 => _g2CharacterSet,
-            3 => _g3CharacterSet,
-            _ => _g0CharacterSet
-        };
-    }
+        _characterSets[_singleShift >= 0 ? _singleShift : _glLevel];
 
-    private static bool IsControlRune(Rune rune)
+    private static bool IsControlRune(Rune rune) => rune.Value is < 0x20 or (>= 0x7F and <= 0x9F);
+
+    private static bool IsRegionalIndicator(Rune rune) => rune.Value is >= 0x1F1E6 and <= 0x1F1FF;
+
+    private static int GetParameter(int?[] parameters, int index, int defaultValue) =>
+        index < parameters.Length && parameters[index] is { } value and not 0 ? value : defaultValue;
+
+    /// <summary>What DECSC keeps and DECRC puts back.</summary>
+    private sealed record CursorState(
+        int Row, int Column, bool WrapPending, TerminalStyle Style, TerminalHyperlink? Hyperlink,
+        int GlLevel, TerminalCharacterSet[] CharacterSets, bool InsertMode, bool OriginMode, bool AutoWrap)
     {
-        return rune.Value < 0x20 || rune.Value == 0x7F || rune.Value is >= 0x80 and <= 0x9F;
+        public static readonly CursorState Initial = new(
+            0, 0, false, TerminalStyle.Default, null, 0, new TerminalCharacterSet[4], false, false, true);
     }
 
-    private static bool IsZeroWidthJoiner(Rune rune)
-    {
-        return rune.Value == 0x200D;
-    }
-
-    private static bool IsRegionalIndicator(Rune rune)
-    {
-        return rune.Value is >= 0x1F1E6 and <= 0x1F1FF;
-    }
-
-    private static int GetParameter(int?[] parameters, int index, int defaultValue)
-    {
-        if (index >= parameters.Length)
-        {
-            return defaultValue;
-        }
-
-        int? value = parameters[index];
-        return !value.HasValue || value.Value == 0 ? defaultValue : value.Value;
-    }
-
+    /// <summary>The primary screen put aside while the alternate one is up. Only the position, pen and
+    /// hyperlink of the two cursors come back from it; the modes are shared by both screens.</summary>
     private sealed record ScreenState(
+        List<TerminalLine> Lines,
         bool[] TabStops,
         int Rows,
         int Columns,
-        int CursorRow,
-        int CursorColumn,
-        bool WrapPending,
-        int SavedCursorRow,
-        int SavedCursorColumn,
-        bool SavedWrapPending,
+        CursorState Cursor,
+        CursorState Saved,
         int ScrollTop,
         int ScrollBottom,
-        TerminalStyle Style,
-        TerminalStyle SavedStyle,
-        TerminalHyperlink? CurrentHyperlink,
-        TerminalHyperlink? SavedHyperlink,
         int ModifyOtherKeys,
         int KittyKeyboardFlags,
         List<int> KittyStack);
@@ -5014,27 +3401,9 @@ internal sealed partial class AnsiTerminalBuffer
             }
 
             // The same scrollback row under the same colours is settled here, wherever it moved to.
-            if (!ReferenceEquals(_source, other._source) || !ReferenceEquals(_palette, other._palette))
-            {
-                TerminalRenderSegmentSnapshot[] left = Segments;
-                TerminalRenderSegmentSnapshot[] right = other.Segments;
-                if (left.Length != right.Length)
-                {
-                    return false;
-                }
-
-                for (int index = 0; index < left.Length; index++)
-                {
-                    if (left[index] != right[index])
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            TerminalImage[] leftImages = Images ?? [];
-            TerminalImage[] rightImages = other.Images ?? [];
-            return leftImages.AsSpan().SequenceEqual(rightImages.AsSpan());
+            return (ReferenceEquals(_source, other._source) && ReferenceEquals(_palette, other._palette) ||
+                    Segments.AsSpan().SequenceEqual(other.Segments)) &&
+                Images.AsSpan().SequenceEqual(other.Images);
         }
 
         /// <summary>

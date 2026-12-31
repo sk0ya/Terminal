@@ -120,19 +120,10 @@ public sealed class TerminalReflowCalculatorTests
         out int mappedRow,
         out int mappedColumn)
     {
-        return TerminalReflowCalculator.ReflowLinesWithWrapState(
-            source,
-            columns,
-            cursorRow,
-            cursorColumn,
-            out mappedRow,
-            out mappedColumn,
-            cursorRow,
-            cursorColumn,
-            out _,
-            out _,
-            out _,
-            out _);
+        List<TerminalLine> result = TerminalReflowCalculator.ReflowLines(
+            source, columns, [new(cursorRow, cursorColumn, WrapPending: false)], out TerminalGridPosition[] mapped);
+        (mappedRow, mappedColumn, _) = mapped[0];
+        return result;
     }
 
     private static TerminalLine CreateLine(int columns, string text)
