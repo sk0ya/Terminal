@@ -2,17 +2,6 @@ using Terminal.Buffer;
 
 namespace Terminal.Tabs;
 
-/// <summary>
-/// Result of <see cref="TerminalTabView.RunCommandAsync"/>: the command that was sent,
-/// its plain-text output, the exit code (-1 when unavailable), and whether completion
-/// was detected (false on timeout, cancellation, or when no completion mechanism exists).
-/// </summary>
-public readonly record struct TerminalCommandResult(
-    string Command,
-    string Output,
-    int ExitCode,
-    bool Completed);
-
 public partial class TerminalTabView
 {
     private static readonly TimeSpan AgentCommandTimeout = TimeSpan.FromMinutes(10);

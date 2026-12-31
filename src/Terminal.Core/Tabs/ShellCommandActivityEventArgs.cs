@@ -19,7 +19,7 @@ public enum ShellCommandPhase
     CommandDone
 }
 
-/// <summary>Event data for <see cref="TerminalTabView.ShellCommandActivity"/>.</summary>
+/// <summary>Event data for <c>TerminalTabView.ShellCommandActivity</c>.</summary>
 public sealed class ShellCommandActivityEventArgs : EventArgs
 {
     internal ShellCommandActivityEventArgs(
@@ -45,7 +45,7 @@ public sealed class ShellCommandActivityEventArgs : EventArgs
     /// <summary>
     /// The command line the shell reported via OSC 633;E for the command this marker belongs
     /// to, as typed (not deduplicated, so a command repeated back-to-back is reported every
-    /// time — unlike <see cref="TerminalTabView.CommandHistoryRecorded"/>). Set for
+    /// time — unlike <c>TerminalTabView.CommandHistoryRecorded</c>). Set for
     /// <see cref="ShellCommandPhase.CommandExecuted"/> and <see cref="ShellCommandPhase.CommandDone"/>;
     /// null for the other phases, for an empty submission, or when the shell does not report it.
     /// </summary>

@@ -4,7 +4,7 @@ namespace Terminal.Buffer;
 
 /// <summary>
 /// Stateful recognizer for VT control sequences. It owns only parsing state; terminal semantics
-/// remain with <see cref="AnsiTerminalBuffer"/> through explicit callbacks.
+/// remain with <c>AnsiTerminalBuffer</c> through explicit callbacks.
 /// </summary>
 internal sealed class VtParser(
     Action<char> control,
@@ -16,6 +16,13 @@ internal sealed class VtParser(
     Action<char> decLineSize,
     Action<string>? apc = null)
 {
+    /// <summary>
+    /// Private OSC that brackets a replayed snapshot. Marks and command lines that arrive inside it
+    /// are history being redrawn, not things happening now, so the view records them as positions
+    /// but does not report them as fresh activity.
+    /// </summary>
+    internal const string ReplayOscCommand = "7770";
+
     private readonly Action<string> _apc = apc ?? new Action<string>(_ => { });
     internal const int MaxControlStringLength = 64 * 1024;
     // Inline image payloads (sixel DCS and kitty graphics APC) are routinely larger than any other
@@ -225,7 +232,7 @@ internal sealed class VtParser(
             return;
         }
 
-        if (SequenceIs("1337;") || SequenceIs(AnsiTerminalBuffer.ReplayOscCommand + ";"))
+        if (SequenceIs("1337;") || SequenceIs(ReplayOscCommand + ";"))
         {
             _controlStringLimit = MaxImageControlStringLength;
         }

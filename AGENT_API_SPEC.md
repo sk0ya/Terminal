@@ -106,8 +106,6 @@ public readonly record struct TerminalCommandResult(
 > **実装済み（pwsh のみ）：** `ShellIntegration.PrepareLaunch`（Terminal.Core）がセッション起動時に
 > `%LOCALAPPDATA%\Terminal\shell-integration.ps1` を `-NoExit -Command` で dot-source させる
 > （prompt ラップで A/B/D、PSConsoleHostReadLine ラップで C を emit）。
-> `TerminalTabView.ShellIntegrationInjectionEnabled`（既定 true、設定 `EnableShellIntegrationInjection` 連動）で
-> オプトアウト可能。`ShellIntegration.CanInject` / `DefaultScriptPath` で注入可否・スクリプトパスを取得できる。
 > `-Command` / `-File` 等を含む非対話起動、powershell.exe・cmd・Git Bash には注入しない
 > （センチネル方式にフォールバック）。
 

@@ -1,7 +1,7 @@
 namespace Terminal.Tabs;
 
 /// <summary>
-/// <see cref="TerminalTabView.NotificationReceived"/> の引数。題と本文は改行・制御文字を空白にして長さを切ってある。
+/// <c>TerminalTabView.NotificationReceived</c> の引数。題と本文は改行・制御文字を空白にして長さを切ってある。
 /// </summary>
 public sealed class TerminalNotificationEventArgs(string? title, string body) : EventArgs
 {

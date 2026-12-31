@@ -51,7 +51,7 @@ public sealed record ProgramStatusRecord(
     string? Message,
     DateTimeOffset UpdatedAt);
 
-/// <summary><see cref="TerminalTabView.ProgramStatusChanged"/> のイベントデータ。いま生きているレコードの全部（Id 順）。</summary>
+/// <summary><c>TerminalTabView.ProgramStatusChanged</c> のイベントデータ。いま生きているレコードの全部（Id 順）。</summary>
 public sealed class ProgramStatusChangedEventArgs : EventArgs
 {
     internal ProgramStatusChangedEventArgs(IReadOnlyList<ProgramStatusRecord> records) => Records = records;

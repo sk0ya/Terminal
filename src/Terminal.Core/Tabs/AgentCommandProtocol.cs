@@ -17,7 +17,7 @@ internal enum AgentShellKind
 }
 
 /// <summary>
-/// Pure, side-effect-free helpers backing <see cref="TerminalTabView.RunCommandAsync"/>'s
+/// Pure, side-effect-free helpers backing <c>TerminalTabView.RunCommandAsync</c>'s
 /// sentinel fallback: shell detection, the marker-bearing command line to submit, and
 /// parsing the bracketed output/exit code back out of the terminal text.
 /// </summary>

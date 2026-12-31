@@ -22,7 +22,7 @@ public enum TaskbarProgressState
 }
 
 /// <summary>
-/// <see cref="TerminalTabView.TaskbarProgressChanged"/> のイベントデータ。
+/// <c>TerminalTabView.TaskbarProgressChanged</c> のイベントデータ。
 /// アプリケーションが OSC 9;4 で報告したタスクバー進捗を表す。
 /// </summary>
 public sealed class TaskbarProgressChangedEventArgs : EventArgs

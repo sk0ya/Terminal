@@ -37,14 +37,15 @@ dotnet test Terminal.sln
 
 ```
 Terminal/
-├── src/Terminal.Core/       # ConPTY session、設定、ログ、Unicode
-├── src/Terminal.Controls/   # WPF terminal surface、buffer、tabs、input
+├── src/Terminal.Core/       # ConPTY session、VT 解析、文字幅、タブの調停役（WPF 非依存）
+├── src/Terminal.Controls/   # 描画面、画面バッファ、入力、TerminalTabView（WPF）
 └── tests/Terminal.Tests/    # 単体テストとConPTY smoke test
 ```
 
 プロジェクト参照は `Terminal.Controls` → `Terminal.Core` の一方向です。CoreはWPFに依存せず、
 ControlsがWPF境界を所有します。内部公開はテスト用の`Terminal.Tests`と、Core→Controlsだけに
-限定しています。
+限定しています。CoreからWPFの型は見えないので、WPFが要らないコードはCoreに置きます
+（フォルダーを移しても名前空間は変えません）。
 
 `sk0ya.Terminal.Controls` NuGetパッケージには、同じバージョンの
 `Terminal.Controls.dll`と`Terminal.Core.dll`が同梱されます。Core単体のパッケージは

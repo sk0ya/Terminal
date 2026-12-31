@@ -16,12 +16,6 @@ internal readonly record struct TerminalShellMark(ShellCommandZoneType Type, int
 /// </summary>
 internal sealed partial class AnsiTerminalBuffer
 {
-    /// <summary>
-    /// Private OSC that brackets a replayed snapshot. Marks and command lines that arrive inside it
-    /// are history being redrawn, not things happening now, so the view records them as positions
-    /// but does not report them as fresh activity.
-    /// </summary>
-    internal const string ReplayOscCommand = "7770";
     internal const string ReplayBeginSequence = "\u001b]7770;begin\u0007";
     internal const string ReplayEndSequence = "\u001b]7770;end\u0007";
 

@@ -12,22 +12,7 @@ using SimdVector = System.Numerics.Vector;
 
 namespace Terminal.Buffer;
 
-internal enum ShellCommandZoneType
-{
-    PromptStart,
-    CommandStart,
-    CommandExecuted,
-    CommandDone
-}
-
 internal readonly record struct TerminalLineMark(int AbsoluteLine, long EvictedLineCount, int Generation);
-
-internal sealed class ShellCommandZoneEventArgs(ShellCommandZoneType zoneType, int absoluteLine, int? exitCode) : EventArgs
-{
-    public ShellCommandZoneType ZoneType { get; } = zoneType;
-    public int AbsoluteLine { get; } = absoluteLine;
-    public int? ExitCode { get; } = exitCode;
-}
 
 /// <summary>
 /// ConEmu 由来の OSC 9;4 タスクバー進捗シーケンスのパース結果。
@@ -1919,7 +1904,7 @@ internal sealed partial class AnsiTerminalBuffer
             return;
         }
 
-        if (command == ReplayOscCommand)
+        if (command == VtParser.ReplayOscCommand)
         {
             DispatchReplayOsc(value);
             return;
