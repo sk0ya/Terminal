@@ -29,18 +29,10 @@ internal sealed class TerminalSelectionSearchModel
         IsBlockSelection = false;
     }
 
-    public static TerminalTextRange? Normalize(TerminalTextRange? selection)
-    {
-        if (!selection.HasValue)
-        {
-            return null;
-        }
-
-        TerminalTextRange range = selection.Value;
-        return range.Start.CompareTo(range.End) <= 0
-            ? range
-            : new TerminalTextRange(range.End, range.Start);
-    }
+    public static TerminalTextRange? Normalize(TerminalTextRange? selection) =>
+        selection is { } range && range.Start.CompareTo(range.End) > 0
+            ? new TerminalTextRange(range.End, range.Start)
+            : selection;
 
     public static TerminalTextPosition ClampPosition(
         IReadOnlyList<TerminalSelectionLine> lines,
@@ -59,18 +51,9 @@ internal sealed class TerminalSelectionSearchModel
 
     public static TerminalTextRange? ClampRange(
         IReadOnlyList<TerminalSelectionLine> lines,
-        TerminalTextRange? selection)
-    {
-        if (!selection.HasValue || lines.Count == 0)
-        {
-            return null;
-        }
-
-        TerminalTextRange range = selection.Value;
-        return new TerminalTextRange(
-            ClampPosition(lines, range.Start),
-            ClampPosition(lines, range.End));
-    }
+        TerminalTextRange? selection) => selection is { } range && lines.Count > 0
+            ? new TerminalTextRange(ClampPosition(lines, range.Start), ClampPosition(lines, range.End))
+            : null;
 
     public static bool TryCreateMatchRange(
         IReadOnlyList<TerminalSelectionLine> lines,
@@ -109,16 +92,11 @@ internal sealed class TerminalSelectionSearchModel
         for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
             string text = lines[lineIndex].Text;
-            for (int index = 0; index <= text.Length;)
+            for (int index = 0;
+                 index <= text.Length && text.IndexOf(query, index, comparison) is >= 0 and var found;
+                 index = found + query.Length)
             {
-                int found = text.IndexOf(query, index, comparison);
-                if (found < 0)
-                {
-                    break;
-                }
-
                 matches.Add(new TerminalMatch(lineIndex, found, query.Length, text));
-                index = found + query.Length;
             }
         }
 
@@ -163,15 +141,10 @@ internal sealed class TerminalSelectionSearchModel
     public static Regex? TryCreatePattern(string query, bool caseSensitive, out string? error)
     {
         error = null;
-        RegexOptions options = RegexOptions.CultureInvariant;
-        if (!caseSensitive)
-        {
-            options |= RegexOptions.IgnoreCase;
-        }
-
         try
         {
-            return new Regex(query, options, PatternTimeout);
+            return new Regex(
+                query, RegexOptions.CultureInvariant | (caseSensitive ? 0 : RegexOptions.IgnoreCase), PatternTimeout);
         }
         catch (ArgumentException ex)
         {
@@ -190,46 +163,48 @@ internal sealed class TerminalSelectionSearchModel
         double blockCurrentColumn = 0,
         Func<int, string?>? expandLine = null)
     {
-        TerminalTextRange? clamped = ClampRange(lines, Normalize(selection));
-        if (!clamped.HasValue)
+        if (ClampRange(lines, Normalize(selection)) is not { } range)
         {
             return string.Empty;
         }
 
-        TerminalTextRange range = Normalize(clamped)!.Value;
-        (int left, int right) = GetBlockColumns(blockAnchorColumn, blockCurrentColumn);
+        (int, int)? block = blockSelection ? GetBlockColumns(blockAnchorColumn, blockCurrentColumn) : null;
         var builder = new StringBuilder();
         for (int lineIndex = range.Start.LineIndex; lineIndex <= range.End.LineIndex; lineIndex++)
         {
-            TerminalSelectionLine line = lines[lineIndex];
+            if (lineIndex > range.Start.LineIndex)
+            {
+                builder.AppendLine();
+            }
+
             // A line standing in for others (a fold's summary) copies what it stands for, whole.
             if (!blockSelection && expandLine?.Invoke(lineIndex) is { } expanded)
             {
                 builder.Append(expanded);
-                if (lineIndex < range.End.LineIndex)
-                {
-                    builder.AppendLine();
-                }
-
                 continue;
             }
 
-            int start = blockSelection
-                ? line.TextCellMap.GetTextIndex(left)
-                : lineIndex == range.Start.LineIndex ? range.Start.TextIndex : 0;
-            int end = blockSelection
-                ? line.TextCellMap.GetTextIndex(right)
-                : lineIndex == range.End.LineIndex ? range.End.TextIndex : line.Text.Length;
-            start = Math.Clamp(start, 0, line.Text.Length);
-            end = Math.Clamp(end, start, line.Text.Length);
+            TerminalSelectionLine line = lines[lineIndex];
+            (int start, int end) = GetLineSpan(line, lineIndex, range, block);
             builder.Append(line.Text.AsSpan(start, end - start));
-            if (lineIndex < range.End.LineIndex)
-            {
-                builder.AppendLine();
-            }
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>The text of one line that <paramref name="range"/> (or, with <paramref name="block"/>, those cell columns) covers.</summary>
+    public static (int Start, int End) GetLineSpan(
+        TerminalSelectionLine line,
+        int lineIndex,
+        TerminalTextRange range,
+        (int Left, int Right)? block)
+    {
+        (int start, int end) = block is { } columns
+            ? (line.TextCellMap.GetTextIndex(columns.Left), line.TextCellMap.GetTextIndex(columns.Right))
+            : (lineIndex == range.Start.LineIndex ? range.Start.TextIndex : 0,
+               lineIndex == range.End.LineIndex ? range.End.TextIndex : line.Text.Length);
+        start = Math.Clamp(start, 0, line.Text.Length);
+        return (start, Math.Clamp(end, start, line.Text.Length));
     }
 
     public static (int Left, int Right) GetBlockColumns(double anchorColumn, double currentColumn)

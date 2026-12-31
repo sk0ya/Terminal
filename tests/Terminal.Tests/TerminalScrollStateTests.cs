@@ -63,18 +63,15 @@ public sealed class TerminalScrollStateTests
     }
 
     [Fact]
-    public void MakeVisibleMovesBothAxesAndReturnsViewportIntersection()
+    public void MakeVisibleMovesBothAxes()
     {
         var state = StateWithContent(30, 30, viewport: 50);
 
-        TerminalScrollMakeVisibleResult result = state.MakeVisible(new(80, 90, 20, 30));
+        Assert.True(state.MakeVisible(new(80, 90, 20, 30)));
 
         Assert.Equal(50, state.HorizontalOffset);
         Assert.Equal(70, state.VerticalOffset);
-        Assert.True(result.HorizontalOffsetChanged);
-        Assert.True(result.VerticalOffsetChanged);
-        Assert.True(result.HasVisibleIntersection);
-        Assert.Equal(new TerminalScrollRectangle(80, 90, 20, 30), result.VisibleRectangle);
+        Assert.False(state.MakeVisible(new(80, 90, 20, 30)));
     }
 
     [Fact]

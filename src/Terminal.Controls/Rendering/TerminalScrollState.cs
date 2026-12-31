@@ -1,3 +1,5 @@
+using System.Windows;
+
 namespace Terminal.Rendering;
 
 internal sealed class TerminalScrollState
@@ -88,11 +90,21 @@ internal sealed class TerminalScrollState
         }
     }
 
-    public bool SetHorizontalOffset(double offset) =>
-        SetOffset(offset, Math.Max(0, ExtentWidth - ViewportWidth), horizontal: true);
+    public bool SetHorizontalOffset(double offset)
+    {
+        double next = Math.Clamp(offset, 0, Math.Max(0, ExtentWidth - ViewportWidth));
+        bool changed = !AreClose(HorizontalOffset, next);
+        HorizontalOffset = changed ? next : HorizontalOffset;
+        return changed;
+    }
 
-    public bool SetVerticalOffset(double offset) =>
-        SetOffset(offset, Math.Max(0, ExtentHeight - ViewportHeight), horizontal: false);
+    public bool SetVerticalOffset(double offset)
+    {
+        double next = Math.Clamp(offset, 0, Math.Max(0, ExtentHeight - ViewportHeight));
+        bool changed = !AreClose(VerticalOffset, next);
+        VerticalOffset = changed ? next : VerticalOffset;
+        return changed;
+    }
 
     public bool MoveHorizontal(TerminalScrollDelta kind, double cellSize, int wheelLines = 0) =>
         SetHorizontalOffset(HorizontalOffset + ResolveDelta(kind, cellSize, ViewportWidth, wheelLines));
@@ -100,34 +112,16 @@ internal sealed class TerminalScrollState
     public bool MoveVertical(TerminalScrollDelta kind, double cellSize, int wheelLines = 0) =>
         SetVerticalOffset(VerticalOffset + ResolveDelta(kind, cellSize, ViewportHeight, wheelLines));
 
-    public TerminalScrollMakeVisibleResult MakeVisible(TerminalScrollRectangle target)
+    /// <summary>Scrolls just far enough to show <paramref name="target"/>. True when the view moved.</summary>
+    public bool MakeVisible(Rect target)
     {
-        double horizontalTarget = HorizontalOffset;
-        if (target.Left < HorizontalOffset)
-        {
-            horizontalTarget = target.Left;
-        }
-        else if (target.Right > HorizontalOffset + ViewportWidth)
-        {
-            horizontalTarget = target.Right - ViewportWidth;
-        }
-
-        double verticalTarget = VerticalOffset;
-        if (target.Top < VerticalOffset)
-        {
-            verticalTarget = target.Top;
-        }
-        else if (target.Bottom > VerticalOffset + ViewportHeight)
-        {
-            verticalTarget = target.Bottom - ViewportHeight;
-        }
-
-        bool horizontalChanged = SetHorizontalOffset(horizontalTarget);
-        bool verticalChanged = SetVerticalOffset(verticalTarget);
-        (TerminalScrollRectangle intersection, bool hasIntersection) = target.Intersect(new(
-            HorizontalOffset, VerticalOffset, ViewportWidth, ViewportHeight));
-        return new(intersection, hasIntersection, horizontalChanged, verticalChanged);
+        bool horizontal = SetHorizontalOffset(OffsetToShow(HorizontalOffset, ViewportWidth, target.Left, target.Right));
+        bool vertical = SetVerticalOffset(OffsetToShow(VerticalOffset, ViewportHeight, target.Top, target.Bottom));
+        return horizontal || vertical;
     }
+
+    private static double OffsetToShow(double offset, double viewport, double start, double end) =>
+        start < offset ? start : end > offset + viewport ? end - viewport : offset;
 
     public TerminalScrollLineWindow GetLineWindow(
         int lineCount,
@@ -158,27 +152,6 @@ internal sealed class TerminalScrollState
 
     private static double NormalizeViewport(double value) =>
         double.IsInfinity(value) ? 0 : Math.Max(0, value);
-
-    private bool SetOffset(double value, double maximum, bool horizontal)
-    {
-        double next = Math.Clamp(value, 0, maximum);
-        double current = horizontal ? HorizontalOffset : VerticalOffset;
-        if (AreClose(current, next))
-        {
-            return false;
-        }
-
-        if (horizontal)
-        {
-            HorizontalOffset = next;
-        }
-        else
-        {
-            VerticalOffset = next;
-        }
-
-        return true;
-    }
 
     private void CoerceOffsets()
     {
@@ -235,29 +208,6 @@ internal readonly record struct TerminalScrollContentMetrics(
     double PaddingTop,
     double PaddingRight,
     double PaddingBottom);
-
-internal readonly record struct TerminalScrollRectangle(double Left, double Top, double Width, double Height)
-{
-    public double Right => Left + Width;
-    public double Bottom => Top + Height;
-
-    public (TerminalScrollRectangle Rectangle, bool HasIntersection) Intersect(TerminalScrollRectangle other)
-    {
-        double left = Math.Max(Left, other.Left);
-        double top = Math.Max(Top, other.Top);
-        double right = Math.Min(Right, other.Right);
-        double bottom = Math.Min(Bottom, other.Bottom);
-        return right < left || bottom < top
-            ? (new(0, 0, 0, 0), false)
-            : (new(left, top, right - left, bottom - top), true);
-    }
-}
-
-internal readonly record struct TerminalScrollMakeVisibleResult(
-    TerminalScrollRectangle VisibleRectangle,
-    bool HasVisibleIntersection,
-    bool HorizontalOffsetChanged,
-    bool VerticalOffsetChanged);
 
 internal readonly record struct TerminalScrollLineWindow(
     int FirstVisibleLine,

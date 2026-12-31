@@ -9,10 +9,10 @@ namespace Terminal.Rendering;
 /// <summary>Hint mode drawing: each target is tinted and its label painted over its first cells.</summary>
 public partial class TerminalSurfaceControl
 {
-    private static readonly Brush HintTargetBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x50, 0xF7, 0xD1, 0x54)));
-    private static readonly Brush HintLabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xF7, 0xD1, 0x54)));
-    private static readonly Brush HintLabelTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x1A, 0x16, 0x12)));
-    private static readonly Brush HintTypedTextBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x80, 0x1A, 0x16, 0x12)));
+    private static readonly Brush HintTargetBrush = CreateFrozenBrush(Color.FromArgb(0x50, 0xF7, 0xD1, 0x54));
+    private static readonly Brush HintLabelBrush = CreateFrozenBrush(Color.FromRgb(0xF7, 0xD1, 0x54));
+    private static readonly Brush HintLabelTextBrush = CreateFrozenBrush(Color.FromRgb(0x1A, 0x16, 0x12));
+    private static readonly Brush HintTypedTextBrush = CreateFrozenBrush(Color.FromArgb(0x80, 0x1A, 0x16, 0x12));
 
     private IReadOnlyList<TerminalHint> _hints = [];
     private string _hintTyped = string.Empty;
@@ -87,11 +87,5 @@ public partial class TerminalSurfaceControl
                 drawingContext.DrawText(glyph, new Point(x, top + Math.Max(0, (_cellSize.Height - glyph.Height) / 2)));
             }
         }
-    }
-
-    private static Brush Freeze(Brush brush)
-    {
-        brush.Freeze();
-        return brush;
     }
 }

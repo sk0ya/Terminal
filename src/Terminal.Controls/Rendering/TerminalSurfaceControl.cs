@@ -67,35 +67,17 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     private bool _metricsDirty = true;
     private int _maxCellLength;
     private readonly TerminalSelectionSearchModel _selectionModel = new();
-    private TerminalTextRange? _selection
-    {
-        get => _selectionModel.Selection;
-        set => _selectionModel.Selection = value;
-    }
+    private TerminalTextRange? _selection { get => _selectionModel.Selection; set => _selectionModel.Selection = value; }
     private TerminalTextPosition? _selectionAnchor;
-    private Point? _selectionAnchorPoint;
-    private bool _selectionDragStarted;
-    private bool _blockSelectionMode
-    {
-        get => _selectionModel.IsBlockSelection;
-        set => _selectionModel.IsBlockSelection = value;
-    }
+    private bool _blockSelectionMode { get => _selectionModel.IsBlockSelection; set => _selectionModel.IsBlockSelection = value; }
     // The link (URL/file path) currently under the mouse pointer, drawn with an underline so it
     // reads as clickable. Cell-column span on a single line; null when not hovering a link.
     private (int Line, int StartColumn, int EndColumn)? _hoveredLink;
     // The OSC 8 link under the pointer: every visible piece of it is underlined, not just the run
     // under the pointer (a link that wraps, or one written in parts with the same id=).
     private TerminalHyperlink? _hoveredOscLink;
-    private double _blockAnchorCellColumn
-    {
-        get => _selectionModel.BlockAnchorColumn;
-        set => _selectionModel.BlockAnchorColumn = value;
-    }
-    private double _blockCurrentCellColumn
-    {
-        get => _selectionModel.BlockCurrentColumn;
-        set => _selectionModel.BlockCurrentColumn = value;
-    }
+    private double _blockAnchorCellColumn { get => _selectionModel.BlockAnchorColumn; set => _selectionModel.BlockAnchorColumn = value; }
+    private double _blockCurrentCellColumn { get => _selectionModel.BlockCurrentColumn; set => _selectionModel.BlockCurrentColumn = value; }
     private TerminalTextPosition _keyboardCursor;
     private TerminalTextPosition? _keyboardAnchor;
     private readonly TerminalScrollState _scrollState = new();
@@ -124,14 +106,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     public event EventHandler<TerminalHyperlinkDragEventArgs>? HyperlinkDragStarting;
 
     // Ctrl+press on a link arms it; release activates it, moving past the drag threshold drags it out.
-    private string? _pendingLink;
-    private Point? _pendingLinkPoint;
-
-    private void ClearPendingLink()
-    {
-        _pendingLink = null;
-        _pendingLinkPoint = null;
-    }
+    private (string Target, Point Point)? _pendingLink;
 
     /// <summary>Activates the armed link (once). False when nothing was armed.</summary>
     private bool ActivatePendingLink()
@@ -141,8 +116,8 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return false;
         }
 
-        ClearPendingLink();
-        HyperlinkActivated?.Invoke(this, new TerminalHyperlinkActivatedEventArgs(link));
+        _pendingLink = null;
+        HyperlinkActivated?.Invoke(this, new TerminalHyperlinkActivatedEventArgs(link.Target));
         return true;
     }
 
@@ -186,17 +161,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             ReleaseCursorCellCommands();
             TextFormatter? formatter = _textFormatter;
             _textFormatter = null;
-            var cleanup = new List<Action> { _lines.Clear };
             _imageCache.Clear();
             _imageCacheOrder.Clear();
             _imageCacheBytes = 0;
             _imageLineIndices.Clear();
-            if (formatter is not null)
-            {
-                cleanup.Add(formatter.Dispose);
-            }
-
-            DisposableResourceOwner.ExecuteAllBestEffort(cleanup);
+            DisposableResourceOwner.ExecuteAllBestEffort([_lines.Clear, () => formatter?.Dispose()]);
         };
     }
 
@@ -248,10 +217,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         if (hasBlinkingContent)
         {
-            if (!_blinkTimer.IsEnabled)
-            {
-                _blinkTimer.Start();
-            }
+            _blinkTimer.Start();
         }
         else
         {
@@ -436,28 +402,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     }
 
     /// <summary>選択が指している行の中身（描き直しの前に取る）。選択が無いときは null。</summary>
-    private AnsiTerminalBuffer.TerminalRenderLineSnapshot[]? SelectedLineSnapshots(TerminalTextRange? selection)
-    {
-        if (selection is not { IsEmpty: false } range)
-        {
-            return null;
-        }
-
-        int first = range.Start.LineIndex;
-        int last = range.End.LineIndex;
-        if (first < 0 || last >= _lines.Count)
-        {
-            return null;
-        }
-
-        var lines = new AnsiTerminalBuffer.TerminalRenderLineSnapshot[last - first + 1];
-        for (int k = 0; k < lines.Length; k++)
-        {
-            lines[k] = _lines.GetSnapshot(first + k);
-        }
-
-        return lines;
-    }
+    private AnsiTerminalBuffer.TerminalRenderLineSnapshot[]? SelectedLineSnapshots(TerminalTextRange? selection) =>
+        selection is { IsEmpty: false, Start.LineIndex: >= 0 and var first, End.LineIndex: var last } && last < _lines.Count
+            ? Enumerable.Range(first, last - first + 1).Select(_lines.GetSnapshot).ToArray()
+            : null;
 
     /// <summary>
     /// 画面の内容が変わったとき、選んでいた行が同じ位置に同じ内容のまま残っていれば選択を残す。内容が変わった
@@ -468,26 +416,15 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         AnsiTerminalBuffer.TerminalRenderLineSnapshot[]? selected,
         AnsiTerminalBuffer.TerminalRenderLineSnapshot[] lines)
     {
-        if (previous is not { } range || selected is null)
-        {
-            return;
-        }
-
-        int first = range.Start.LineIndex;
-        bool unchanged = first + selected.Length <= lines.Length;
-        for (int k = 0; unchanged && k < selected.Length; k++)
-        {
-            unchanged = selected[k].ContentEquals(lines[first + k]);
-        }
-
-        if (unchanged)
+        if (previous is not { } range || selected is null ||
+            (range.Start.LineIndex + selected.Length <= lines.Length &&
+             !selected.Where((line, k) => !line.ContentEquals(lines[range.Start.LineIndex + k])).Any()))
         {
             return;
         }
 
         ClearSelection();
         _selectionAnchor = null;
-        _selectionAnchorPoint = null;
     }
 
     internal void SetViewportFloor(Size size)
@@ -548,11 +485,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
         if (!_keyboardAnchor.HasValue)
         {
-            TerminalTextPosition start = _selection.HasValue
-                ? NormalizeSelection(_selection)!.Value.Start
-                : _keyboardCursor;
-            _keyboardAnchor = start;
-            _keyboardCursor = _selection.HasValue ? NormalizeSelection(_selection)!.Value.End : start;
+            (_keyboardAnchor, _keyboardCursor) = NormalizeSelection(_selection) is { } range
+                ? (range.Start, range.End)
+                : (_keyboardCursor, _keyboardCursor);
         }
 
         _keyboardCursor = AdvanceKeyboardCursor(_keyboardCursor, key);
@@ -562,66 +497,29 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     private TerminalTextPosition AdvanceKeyboardCursor(TerminalTextPosition pos, Key key)
     {
+        int last = _lines.Count - 1;
+        int line = Math.Clamp(pos.LineIndex, 0, last);
+        int length = _lines[line].Text.Length;
         switch (key)
         {
+            case Key.Right when pos.TextIndex < length:
+                return new(line, pos.TextIndex + 1);
             case Key.Right:
-            {
-                int lineIndex = Math.Clamp(pos.LineIndex, 0, _lines.Count - 1);
-                TerminalLineLayout line = _lines[lineIndex];
-                if (pos.TextIndex < line.Text.Length)
-                    return new TerminalTextPosition(lineIndex, pos.TextIndex + 1);
-                if (lineIndex < _lines.Count - 1)
-                    return new TerminalTextPosition(lineIndex + 1, 0);
-                return pos;
-            }
+                return line < last ? new(line + 1, 0) : pos;
+            case Key.Left when Math.Clamp(pos.TextIndex, 0, length) is > 0 and var textIndex:
+                return new(line, textIndex - 1);
             case Key.Left:
-            {
-                int lineIndex = Math.Clamp(pos.LineIndex, 0, _lines.Count - 1);
-                int textIndex = Math.Clamp(pos.TextIndex, 0, _lines[lineIndex].Text.Length);
-                if (textIndex > 0)
-                    return new TerminalTextPosition(lineIndex, textIndex - 1);
-                if (lineIndex > 0)
-                {
-                    int prev = lineIndex - 1;
-                    return new TerminalTextPosition(prev, _lines[prev].Text.Length);
-                }
-                return new TerminalTextPosition(lineIndex, textIndex);
-            }
-            case Key.Down:
-            {
-                int lineIndex = Math.Clamp(pos.LineIndex, 0, _lines.Count - 1);
-                if (lineIndex < _lines.Count - 1)
-                {
-                    int next = lineIndex + 1;
-                    return new TerminalTextPosition(next, Math.Min(pos.TextIndex, _lines[next].Text.Length));
-                }
-                return new TerminalTextPosition(lineIndex, Math.Min(pos.TextIndex, _lines[lineIndex].Text.Length));
-            }
-            case Key.Up:
-            {
-                int lineIndex = Math.Clamp(pos.LineIndex, 0, _lines.Count - 1);
-                if (lineIndex > 0)
-                {
-                    int prev = lineIndex - 1;
-                    return new TerminalTextPosition(prev, Math.Min(pos.TextIndex, _lines[prev].Text.Length));
-                }
-                return new TerminalTextPosition(0, Math.Min(pos.TextIndex, _lines[0].Text.Length));
-            }
+                return line > 0 ? new(line - 1, _lines[line - 1].Text.Length) : new(line, 0);
+            case Key.Down or Key.Up:
+                int target = Math.Clamp(line + (key == Key.Down ? 1 : -1), 0, last);
+                return new(target, Math.Min(pos.TextIndex, _lines[target].Text.Length));
             default:
                 return pos;
         }
     }
 
-    public string GetSelectedText()
-    {
-        return TerminalSelectionSearchModel.ExtractText(
-            SelectionLines,
-            _selection,
-            _blockSelectionMode,
-            _blockAnchorCellColumn,
-            _blockCurrentCellColumn,
-            LineTextExpander);
-    }
+    public string GetSelectedText() => TerminalSelectionSearchModel.ExtractText(
+        SelectionLines, _selection, _blockSelectionMode, _blockAnchorCellColumn, _blockCurrentCellColumn, LineTextExpander);
 
     /// <summary>
     /// For a line that stands in for hidden text (a folded command's summary), the text it stands
@@ -647,15 +545,8 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return false;
         }
 
-        for (int lineIndex = range.Start.LineIndex; lineIndex <= range.End.LineIndex; lineIndex++)
-        {
-            if (expand(lineIndex) is not null)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return Enumerable.Range(range.Start.LineIndex, range.End.LineIndex - range.Start.LineIndex + 1)
+            .Any(lineIndex => expand(lineIndex) is not null);
     }
 
     private (int Left, int Right) GetBlockColumnRange() =>
@@ -668,34 +559,19 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     /// </summary>
     internal StyledSelection? GetStyledSelection()
     {
-        TerminalTextRange? selection = NormalizeSelection(_selection);
-        if (!selection.HasValue)
+        if (NormalizeSelection(_selection) is not { } range)
         {
             return null;
         }
 
-        TerminalTextRange range = selection.Value;
-        (int Left, int Right) blockColumns = _blockSelectionMode ? GetBlockColumnRange() : default;
+        (int Left, int Right)? block = _blockSelectionMode ? GetBlockColumnRange() : null;
 
         var lines = new List<IReadOnlyList<StyledRun>>();
         for (int lineIndex = range.Start.LineIndex; lineIndex <= range.End.LineIndex; lineIndex++)
         {
             TerminalLineLayout line = _lines[lineIndex];
-            int start;
-            int end;
-            if (_blockSelectionMode)
-            {
-                start = line.TextCellMap.GetTextIndex(blockColumns.Left);
-                end = line.TextCellMap.GetTextIndex(blockColumns.Right);
-            }
-            else
-            {
-                start = lineIndex == range.Start.LineIndex ? range.Start.TextIndex : 0;
-                end = lineIndex == range.End.LineIndex ? range.End.TextIndex : line.Text.Length;
-            }
-
-            start = Math.Clamp(start, 0, line.Text.Length);
-            end = Math.Clamp(end, start, line.Text.Length);
+            (int start, int end) = TerminalSelectionSearchModel.GetLineSpan(
+                new(line.Text, line.TextCellMap), lineIndex, range, block);
             lines.Add(BuildStyledRuns(line, start, end));
         }
 
@@ -710,34 +586,23 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     private static List<StyledRun> BuildStyledRuns(TerminalLineLayout line, int startTextIndex, int endTextIndex)
     {
         var runs = new List<StyledRun>();
-        if (endTextIndex <= startTextIndex)
-        {
-            return runs;
-        }
-
-        int charOffset = 0;
+        int offset = 0;
         foreach (TerminalLineSegmentLayout segment in line.Segments)
         {
             AnsiTerminalBuffer.TerminalRenderSegmentSnapshot snapshot = segment.Snapshot;
-            int segStart = charOffset;
-            int segEnd = charOffset + snapshot.Text.Length;
-            charOffset = segEnd;
-
-            int overlapStart = Math.Max(startTextIndex, segStart);
-            int overlapEnd = Math.Min(endTextIndex, segEnd);
-            if (overlapEnd <= overlapStart)
+            int start = Math.Max(startTextIndex, offset);
+            offset += snapshot.Text.Length;
+            int end = Math.Min(endTextIndex, offset);
+            if (end > start)
             {
-                continue;
+                runs.Add(new StyledRun(
+                    line.Text[start..end],
+                    snapshot.Foreground,
+                    snapshot.Background,
+                    snapshot.Bold,
+                    snapshot.Italic,
+                    snapshot.UnderlineStyle != UnderlineStyle.None));
             }
-
-            string text = line.Text.Substring(overlapStart, overlapEnd - overlapStart);
-            runs.Add(new StyledRun(
-                text,
-                snapshot.Foreground,
-                snapshot.Background,
-                snapshot.Bold,
-                snapshot.Italic,
-                snapshot.UnderlineStyle != UnderlineStyle.None));
         }
 
         return runs;
@@ -781,10 +646,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             _cellSize.Height);
     }
 
-    private double GetCellColumnFromPoint(Point point)
-    {
-        return CreateCoordinateMapper().GetCellColumn(point.X);
-    }
+    private double GetCellColumnFromPoint(Point point) => CreateCoordinateMapper().GetCellColumn(point.X);
 
     public bool TryGetTextPositionFromPoint(Point point, out int lineIndex, out int textIndex)
     {
@@ -799,62 +661,28 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         TerminalSurfaceCoordinateMapper coordinates = CreateCoordinateMapper();
         lineIndex = coordinates.GetLineIndex(point.Y, _lines.Count);
 
-        TerminalLineLayout line = _lines[lineIndex];
-        textIndex = line.TextCellMap.GetTextIndex(coordinates.GetCellColumn(point.X));
+        textIndex = _lines[lineIndex].TextCellMap.GetTextIndex(coordinates.GetCellColumn(point.X));
         return true;
     }
 
-    private TerminalSurfaceCoordinateMapper CreateCoordinateMapper()
-    {
-        Thickness padding = Padding;
-        return new TerminalSurfaceCoordinateMapper(
-            _cellSize.Width,
-            _cellSize.Height,
-            padding.Left,
-            padding.Top,
-            HorizontalOffset,
-            VerticalOffset);
-    }
+    private TerminalSurfaceCoordinateMapper CreateCoordinateMapper() => new(
+        _cellSize.Width, _cellSize.Height, Padding.Left, Padding.Top, HorizontalOffset, VerticalOffset);
 
-    public void LineUp()
-    {
-        MoveVertical(TerminalScrollDelta.LineBackward);
-    }
+    public void LineUp() => MoveVertical(TerminalScrollDelta.LineBackward);
 
-    public void LineDown()
-    {
-        MoveVertical(TerminalScrollDelta.LineForward);
-    }
+    public void LineDown() => MoveVertical(TerminalScrollDelta.LineForward);
 
-    public void LineLeft()
-    {
-        MoveHorizontal(TerminalScrollDelta.LineBackward);
-    }
+    public void LineLeft() => MoveHorizontal(TerminalScrollDelta.LineBackward);
 
-    public void LineRight()
-    {
-        MoveHorizontal(TerminalScrollDelta.LineForward);
-    }
+    public void LineRight() => MoveHorizontal(TerminalScrollDelta.LineForward);
 
-    public void PageUp()
-    {
-        MoveVertical(TerminalScrollDelta.PageBackward);
-    }
+    public void PageUp() => MoveVertical(TerminalScrollDelta.PageBackward);
 
-    public void PageDown()
-    {
-        MoveVertical(TerminalScrollDelta.PageForward);
-    }
+    public void PageDown() => MoveVertical(TerminalScrollDelta.PageForward);
 
-    public void PageLeft()
-    {
-        MoveHorizontal(TerminalScrollDelta.PageBackward);
-    }
+    public void PageLeft() => MoveHorizontal(TerminalScrollDelta.PageBackward);
 
-    public void PageRight()
-    {
-        MoveHorizontal(TerminalScrollDelta.PageForward);
-    }
+    public void PageRight() => MoveHorizontal(TerminalScrollDelta.PageForward);
 
     private readonly TerminalWheelAccumulator _wheel = new();
 
@@ -876,99 +704,55 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
     }
 
-    public void MouseWheelUp()
-    {
-        MoveVertical(TerminalScrollDelta.WheelBackward, SystemParameters.WheelScrollLines);
-    }
+    public void MouseWheelUp() => MoveVertical(TerminalScrollDelta.WheelBackward, SystemParameters.WheelScrollLines);
 
-    public void MouseWheelDown()
-    {
-        MoveVertical(TerminalScrollDelta.WheelForward, SystemParameters.WheelScrollLines);
-    }
+    public void MouseWheelDown() => MoveVertical(TerminalScrollDelta.WheelForward, SystemParameters.WheelScrollLines);
 
-    public void MouseWheelLeft()
-    {
-        MoveHorizontal(TerminalScrollDelta.WheelBackward, SystemParameters.WheelScrollLines);
-    }
+    public void MouseWheelLeft() => MoveHorizontal(TerminalScrollDelta.WheelBackward, SystemParameters.WheelScrollLines);
 
-    public void MouseWheelRight()
-    {
-        MoveHorizontal(TerminalScrollDelta.WheelForward, SystemParameters.WheelScrollLines);
-    }
+    public void MouseWheelRight() => MoveHorizontal(TerminalScrollDelta.WheelForward, SystemParameters.WheelScrollLines);
 
     private void MoveHorizontal(TerminalScrollDelta delta, int wheelLines = 0)
     {
         EnsureMetrics();
-        if (_scrollState.MoveHorizontal(delta, _cellSize.Width, wheelLines))
-        {
-            ScrollOwner?.InvalidateScrollInfo();
-            InvalidateVisual();
-        }
+        OnScrolled(_scrollState.MoveHorizontal(delta, _cellSize.Width, wheelLines));
     }
 
     private void MoveVertical(TerminalScrollDelta delta, int wheelLines = 0)
     {
         EnsureMetrics();
-        if (_scrollState.MoveVertical(delta, _cellSize.Height, wheelLines))
+        OnScrolled(_scrollState.MoveVertical(delta, _cellSize.Height, wheelLines));
+    }
+
+    public void SetHorizontalOffset(double offset) => OnScrolled(_scrollState.SetHorizontalOffset(offset));
+
+    public void SetVerticalOffset(double offset) => OnScrolled(_scrollState.SetVerticalOffset(offset));
+
+    private void OnScrolled(bool changed)
+    {
+        if (changed)
         {
             ScrollOwner?.InvalidateScrollInfo();
             InvalidateVisual();
         }
-    }
-
-    public void SetHorizontalOffset(double offset)
-    {
-        if (!_scrollState.SetHorizontalOffset(offset))
-        {
-            return;
-        }
-
-        ScrollOwner?.InvalidateScrollInfo();
-        InvalidateVisual();
-    }
-
-    public void SetVerticalOffset(double offset)
-    {
-        if (!_scrollState.SetVerticalOffset(offset))
-        {
-            return;
-        }
-
-        ScrollOwner?.InvalidateScrollInfo();
-        InvalidateVisual();
     }
 
     public Rect MakeVisible(Visual visual, Rect rectangle)
     {
-        if (!ReferenceEquals(visual, this))
+        if (!ReferenceEquals(visual, this) || rectangle.IsEmpty)
         {
             return rectangle;
         }
 
-        if (rectangle.IsEmpty)
-        {
-            return rectangle;
-        }
-
-        TerminalScrollMakeVisibleResult result = _scrollState.MakeVisible(new(
-            rectangle.Left, rectangle.Top, rectangle.Width, rectangle.Height));
-        if (result.HorizontalOffsetChanged || result.VerticalOffsetChanged)
-        {
-            ScrollOwner?.InvalidateScrollInfo();
-            InvalidateVisual();
-        }
-
-        TerminalScrollRectangle visible = result.VisibleRectangle;
-        return result.HasVisibleIntersection
-            ? new Rect(visible.Left, visible.Top, visible.Width, visible.Height)
-            : Rect.Empty;
+        OnScrolled(_scrollState.MakeVisible(rectangle));
+        return Rect.Intersect(rectangle, new Rect(HorizontalOffset, VerticalOffset, ViewportWidth, ViewportHeight));
     }
 
     protected override Size MeasureOverride(Size constraint)
     {
         EnsureMetrics();
-        Size viewportSize = ResolveViewportSize(constraint);
-        UpdateViewport(viewportSize);
+        (double width, double height) = _scrollState.ResolveViewport(constraint.Width, constraint.Height);
+        UpdateViewport(new Size(width, height));
         return new Size(
             double.IsInfinity(constraint.Width) ? ExtentWidth : Math.Max(constraint.Width, _scrollState.ViewportFloorWidth),
             double.IsInfinity(constraint.Height) ? ExtentHeight : Math.Max(constraint.Height, _scrollState.ViewportFloorHeight));
@@ -1022,125 +806,55 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // downward from the single row it is anchored to. Cell backgrounds are opaque, so every
         // background in the viewport has to be laid down before any image is drawn - otherwise the
         // rows below the anchor would paint over the image's body as the loop reached them.
-        for (int lineIndex = firstVisibleLine; lineIndex <= lastVisibleLine; lineIndex++)
-        {
-            if (IsCoveredByComposition(lineIndex))
-            {
-                continue;
-            }
-
-            TerminalLineLayout line = _lines[lineIndex];
-            double top = contentTop + (lineIndex * _cellSize.Height);
-            int halves = GetCompositionGapHalfCount(lineIndex);
-            for (int half = 0; half < halves; half++)
-            {
-                int gapPushes = PushCompositionGapHalf(drawingContext, lineIndex, half, top, contentLeft);
-                bool scaled = TryPushLineTransform(drawingContext, line, top, contentLeft);
-                try
-                {
-                    DrawLineBackgrounds(drawingContext, line, top, contentLeft);
-                }
-                finally
-                {
-                    if (scaled) drawingContext.Pop();
-                    PopTimes(drawingContext, gapPushes);
-                }
-            }
-        }
+        PaintLines(aroundComposition: true, (line, _, top) => DrawLineBackgrounds(drawingContext, line, top, contentLeft));
 
         DrawImagesAnchoredAboveViewport(drawingContext, firstVisibleLine, contentTop, contentLeft);
-        for (int lineIndex = firstVisibleLine; lineIndex <= lastVisibleLine; lineIndex++)
+        PaintLines(aroundComposition: false, (line, lineIndex, top) =>
         {
-            TerminalLineLayout line = _lines[lineIndex];
             if (line.Images.IsDefaultOrEmpty)
             {
-                continue;
+                return;
             }
 
-            double top = contentTop + (lineIndex * _cellSize.Height);
-            bool scaled = TryPushLineTransform(drawingContext, line, top, contentLeft);
-            try
+            LineDrawable drawable = _lines.GetDrawable(lineIndex, BuildLineDrawable);
+            foreach (DrawCommand command in drawable.Commands.AsSpan(0, drawable.ImageCommandCount))
             {
-                LineDrawable drawable = _lines.GetDrawable(lineIndex, BuildLineDrawable);
-                for (int index = 0; index < drawable.ImageCommandCount; index++)
-                {
-                    drawable.Commands[index].Render(drawingContext, contentLeft, top);
-                }
+                command.Render(drawingContext, contentLeft, top);
             }
-            finally
-            {
-                if (scaled) drawingContext.Pop();
-            }
-        }
+        });
 
-        for (int lineIndex = firstVisibleLine; lineIndex <= lastVisibleLine; lineIndex++)
+        PaintLines(aroundComposition: true, (line, lineIndex, top) =>
         {
-            if (IsCoveredByComposition(lineIndex))
+            if (selection is { } range)
             {
-                continue;
+                DrawSelection(drawingContext, range, lineIndex, line, top, contentLeft);
             }
 
-            TerminalLineLayout line = _lines[lineIndex];
-            double top = contentTop + (lineIndex * _cellSize.Height);
-            int halves = GetCompositionGapHalfCount(lineIndex);
-            for (int half = 0; half < halves; half++)
+            LineDrawable drawable = _lines.GetDrawable(lineIndex, BuildLineDrawable);
+            foreach (DrawCommand command in drawable.Commands.AsSpan(drawable.ImageCommandCount))
             {
-                int gapPushes = PushCompositionGapHalf(drawingContext, lineIndex, half, top, contentLeft);
-                bool scaled = TryPushLineTransform(drawingContext, line, top, contentLeft);
-
-                try
+                sawBlinkingContent |= command.Blink;
+                if (_blinkTextVisible || !command.Blink)
                 {
-                    if (_blockSelectionMode && selection.HasValue)
-                    {
-                        DrawBlockSelection(drawingContext, selection.Value, lineIndex, top, contentLeft);
-                    }
-                    else
-                    {
-                        DrawSelection(drawingContext, selection, lineIndex, line, top, contentLeft);
-                    }
-
-                    LineDrawable drawable = _lines.GetDrawable(lineIndex, BuildLineDrawable);
-                    for (int index = drawable.ImageCommandCount; index < drawable.Commands.Length; index++)
-                    {
-                        IDrawCommand command = drawable.Commands[index];
-                        if (command.Blink)
-                        {
-                            sawBlinkingContent = true;
-                            if (!_blinkTextVisible)
-                            {
-                                continue;
-                            }
-                        }
-
-                        command.Render(drawingContext, contentLeft, top);
-                    }
-
-                    if (_hoveredOscLink is { } hoveredLink)
-                    {
-                        foreach (TerminalHyperlinkSegment segment in line.HyperlinkSegments)
-                        {
-                            if (ReferenceEquals(segment.Link, hoveredLink))
-                            {
-                                DrawHoverUnderline(drawingContext, segment.StartCell, segment.StartCell + segment.CellLength, top, contentLeft);
-                            }
-                        }
-                    }
-                    else if (_hoveredLink is { } hovered && hovered.Line == lineIndex)
-                    {
-                        DrawHoverUnderline(drawingContext, hovered.StartColumn, hovered.EndColumn, top, contentLeft);
-                    }
-                }
-                finally
-                {
-                    if (scaled)
-                    {
-                        drawingContext.Pop();
-                    }
-
-                    PopTimes(drawingContext, gapPushes);
+                    command.Render(drawingContext, contentLeft, top);
                 }
             }
-        }
+
+            if (_hoveredOscLink is { } hoveredLink)
+            {
+                foreach (TerminalHyperlinkSegment segment in line.HyperlinkSegments)
+                {
+                    if (ReferenceEquals(segment.Link, hoveredLink))
+                    {
+                        DrawHoverUnderline(drawingContext, segment.StartCell, segment.StartCell + segment.CellLength, top, contentLeft);
+                    }
+                }
+            }
+            else if (_hoveredLink is { } hovered && hovered.Line == lineIndex)
+            {
+                DrawHoverUnderline(drawingContext, hovered.StartColumn, hovered.EndColumn, top, contentLeft);
+            }
+        });
 
         DrawHints(drawingContext, firstVisibleLine, lastVisibleLine, contentTop, contentLeft);
         if (compositionShiftRows > 0)
@@ -1149,71 +863,61 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
 
         UpdateBlinkTimer(sawBlinkingContent);
+
+        void PaintLines(bool aroundComposition, Action<TerminalLineLayout, int, double> paint)
+        {
+            for (int lineIndex = firstVisibleLine; lineIndex <= lastVisibleLine; lineIndex++)
+            {
+                TerminalCompositionFlow? flow = aroundComposition ? _compositionFlow : null;
+                // The rows below the cursor row that a wrapped composition runs over are left blank.
+                if (flow is { } covering && lineIndex > covering.Line && lineIndex <= covering.Line + covering.EndRow)
+                {
+                    continue;
+                }
+
+                TerminalLineLayout line = _lines[lineIndex];
+                double top = contentTop + (lineIndex * _cellSize.Height);
+                int halves = flow?.Line == lineIndex ? 2 : 1;
+                for (int half = 0; half < halves; half++)
+                {
+                    int pushes = halves == 2 ? PushCompositionGapHalf(drawingContext, flow!.Value, half, top, contentLeft) : 0;
+                    // Double-width/double-height lines paint through a scale anchored at the line's top-left.
+                    if (line.LineSize != TerminalLineSize.SingleWidth)
+                    {
+                        bool wide = line.LineSize == TerminalLineSize.DoubleWidth;
+                        drawingContext.PushTransform(new ScaleTransform(wide ? 2 : 1, wide ? 1 : 2, contentLeft, top));
+                        pushes++;
+                    }
+
+                    paint(line, lineIndex, top);
+                    for (; pushes > 0; pushes--)
+                    {
+                        drawingContext.Pop();
+                    }
+                }
+            }
+        }
     }
-
-    private int GetCompositionGapHalfCount(int lineIndex) =>
-        _compositionFlow is { } flow && flow.Line == lineIndex ? 2 : 1;
-
-    /// <summary>The rows below the cursor row that a wrapped composition runs over are left blank.</summary>
-    private bool IsCoveredByComposition(int lineIndex) =>
-        _compositionFlow is { } flow && lineIndex > flow.Line && lineIndex <= flow.Line + flow.EndRow;
 
     // The composition row is painted twice: once clipped to the cells left of the cursor, once
     // clipped to the cells from the cursor on and moved to where the composition ends (right on
     // the same row, or down onto the row it wrapped to). Returns how many pushes were made so the
     // caller can pop them.
-    private int PushCompositionGapHalf(DrawingContext drawingContext, int lineIndex, int half, double top, double contentLeft)
+    private int PushCompositionGapHalf(DrawingContext drawingContext, TerminalCompositionFlow gap, int half, double top, double contentLeft)
     {
-        if (_compositionFlow is not { } gap || gap.Line != lineIndex)
-        {
-            return 0;
-        }
-
         // Generous vertical extent: the clip only has to split the row left/right, not crop glyphs.
         const double Far = 1_000_000;
         double splitX = contentLeft + (gap.Column * _cellSize.Width);
-        double clipTop = top - _cellSize.Height;
-        double clipHeight = _cellSize.Height * 3;
-        if (half == 0)
+        if (half == 1)
         {
-            drawingContext.PushClip(new RectangleGeometry(new Rect(splitX - Far, clipTop, Far, clipHeight)));
-            return 1;
+            drawingContext.PushTransform(new TranslateTransform(
+                (gap.EndColumn - gap.Column) * _cellSize.Width,
+                gap.EndRow * _cellSize.Height));
         }
 
-        drawingContext.PushTransform(new TranslateTransform(
-            (gap.EndColumn - gap.Column) * _cellSize.Width,
-            gap.EndRow * _cellSize.Height));
-        drawingContext.PushClip(new RectangleGeometry(new Rect(splitX, clipTop, Far, clipHeight)));
-        return 2;
-    }
-
-    private static void PopTimes(DrawingContext drawingContext, int count)
-    {
-        for (int index = 0; index < count; index++)
-        {
-            drawingContext.Pop();
-        }
-    }
-
-    // Double-width/double-height lines paint through a scale transform anchored at the line's
-    // top-left. Returns whether a transform was pushed and therefore has to be popped.
-    private bool TryPushLineTransform(
-        DrawingContext drawingContext,
-        TerminalLineLayout line,
-        double top,
-        double contentLeft)
-    {
-        double scaleX = line.LineSize == TerminalLineSize.DoubleWidth ? 2.0 : 1.0;
-        double scaleY = line.LineSize is TerminalLineSize.DoubleHeightTop or TerminalLineSize.DoubleHeightBottom
-            ? 2.0
-            : 1.0;
-        if (scaleX == 1.0 && scaleY == 1.0)
-        {
-            return false;
-        }
-
-        drawingContext.PushTransform(new ScaleTransform(scaleX, scaleY, contentLeft, top));
-        return true;
+        drawingContext.PushClip(new RectangleGeometry(new Rect(
+            half == 0 ? splitX - Far : splitX, top - _cellSize.Height, Far, _cellSize.Height * 3)));
+        return half + 1;
     }
 
     // An image spans several rows downward from the single row it is anchored to, so once that row
@@ -1238,13 +942,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             // would re-shape its text every frame for no visible benefit.
             foreach (TerminalImage image in _lines.GetSnapshot(lineIndex).Images ?? [])
             {
-                if (!TryCreateImageCommand(image, out ImageCommand command) ||
-                    top + command.Rect.Height <= 0)
+                if (CreateImageCommand(image) is { } command && top + command.Rect.Height > 0)
                 {
-                    continue;
+                    command.Render(drawingContext, contentLeft, top);
                 }
-
-                command.Render(drawingContext, contentLeft, top);
             }
         }
     }
@@ -1280,92 +981,54 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // the capture first) unless the pointer moved past the drag threshold in between. Either way
         // it doesn't interfere with plain-click/drag text selection.
         if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 &&
-            TryGetHyperlink(position.LineIndex, position.TextIndex, out string? linkTarget) &&
-            !string.IsNullOrEmpty(linkTarget))
+            TryGetHyperlinkMatch(position, out TerminalHyperlinkMatch link) && link.Target.Length > 0)
         {
-            _pendingLink = linkTarget;
-            _pendingLinkPoint = e.GetPosition(this);
-            CaptureMouse();
-            e.Handled = true;
-            return;
+            _pendingLink = (link.Target, e.GetPosition(this));
         }
-
-        if (e.ClickCount >= 3)
+        else
         {
-            _blockSelectionMode = false;
-            SelectLine(position.LineIndex);
             _selectionAnchor = position;
-            _selectionAnchorPoint = e.GetPosition(this);
-            _selectionDragStarted = false;
-            CaptureMouse();
-            e.Handled = true;
-            return;
+            _blockSelectionMode = e.ClickCount < 2 && (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            if (e.ClickCount >= 3)
+            {
+                SelectLine(position.LineIndex);
+            }
+            else if (e.ClickCount == 2)
+            {
+                SelectWord(position.LineIndex, position.TextIndex);
+            }
+            else
+            {
+                if (_blockSelectionMode)
+                {
+                    _blockAnchorCellColumn = _blockCurrentCellColumn = GetCellColumnFromPoint(e.GetPosition(this));
+                }
+
+                _selection = new TerminalTextRange(position, position);
+                InvalidateVisual();
+            }
         }
 
-        if (e.ClickCount == 2)
-        {
-            _blockSelectionMode = false;
-            SelectWord(position.LineIndex, position.TextIndex);
-            _selectionAnchor = position;
-            _selectionAnchorPoint = e.GetPosition(this);
-            _selectionDragStarted = false;
-            CaptureMouse();
-            e.Handled = true;
-            return;
-        }
-
-        bool altDown = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
-        _blockSelectionMode = altDown;
-        if (altDown)
-        {
-            _blockAnchorCellColumn = GetCellColumnFromPoint(e.GetPosition(this));
-            _blockCurrentCellColumn = _blockAnchorCellColumn;
-        }
-
-        _selectionAnchor = position;
-        _selectionAnchorPoint = e.GetPosition(this);
-        _selectionDragStarted = false;
-        _selection = new TerminalTextRange(position, position);
         CaptureMouse();
-        InvalidateVisual();
         e.Handled = true;
     }
 
+    // Both are given a line that was just looked up under the pointer, so it exists.
     private void SelectWord(int lineIndex, int textIndex)
     {
         _keyboardAnchor = null;
-        if (lineIndex < 0 || lineIndex >= _lines.Count)
+        string text = _lines[lineIndex].Text;
+        if (text.Length > 0)
         {
-            return;
+            (int start, int end) = TerminalWordRange.At(text, Math.Clamp(textIndex, 0, text.Length - 1));
+            SelectRange(new(new(lineIndex, start), new(lineIndex, end)));
         }
-
-        TerminalLineLayout line = _lines[lineIndex];
-        string text = line.Text;
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        textIndex = Math.Clamp(textIndex, 0, text.Length - 1);
-
-        (int start, int end) = TerminalWordRange.At(text, textIndex);
-        SelectRange(new TerminalTextRange(
-            new TerminalTextPosition(lineIndex, start),
-            new TerminalTextPosition(lineIndex, end)));
     }
 
     private void SelectLine(int lineIndex)
     {
         _keyboardAnchor = null;
-        if (lineIndex < 0 || lineIndex >= _lines.Count)
-        {
-            return;
-        }
-
-        TerminalLineLayout line = _lines[lineIndex];
-        SelectRange(new TerminalTextRange(
-            new TerminalTextPosition(lineIndex, 0),
-            new TerminalTextPosition(lineIndex, line.Text.Length)));
+        SelectRange(new(new(lineIndex, 0), new(lineIndex, _lines[lineIndex].Text.Length)));
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -1379,15 +1042,15 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             return;
         }
 
-        if (_pendingLink is { } armedLink && _pendingLinkPoint is { } armedPoint)
+        if (_pendingLink is { } armed)
         {
-            Vector moved = e.GetPosition(this) - armedPoint;
+            Vector moved = e.GetPosition(this) - armed.Point;
             if (Math.Abs(moved.X) >= SystemParameters.MinimumHorizontalDragDistance ||
                 Math.Abs(moved.Y) >= SystemParameters.MinimumVerticalDragDistance)
             {
-                ClearPendingLink();
+                _pendingLink = null;
                 ReleaseMouseCapture();
-                StartHyperlinkDrag(armedLink);
+                StartHyperlinkDrag(armed.Target);
             }
 
             return;
@@ -1402,13 +1065,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
 
         Point currentPoint = e.GetPosition(this);
-        if (!_selectionDragStarted && _selectionAnchorPoint.HasValue)
-        {
-            Vector delta = currentPoint - _selectionAnchorPoint.Value;
-            _selectionDragStarted = Math.Abs(delta.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-                Math.Abs(delta.Y) >= SystemParameters.MinimumVerticalDragDistance;
-        }
-
         if (!TryCreateTextPosition(currentPoint, out TerminalTextPosition currentPosition))
         {
             return;
@@ -1427,15 +1083,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         base.OnMouseLeftButtonUp(e);
 
-        if (ActivatePendingLink())
-        {
-            ReleaseMouseCapture();
-            e.Handled = true;
-            return;
-        }
-
+        bool activatedLink = ActivatePendingLink();
         ReleaseMouseCapture();
-        if (!_selectionAnchor.HasValue)
+        e.Handled |= activatedLink;
+        if (activatedLink || !_selectionAnchor.HasValue)
         {
             return;
         }
@@ -1443,15 +1094,12 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // Hyperlink activation is handled on Ctrl+mouse-down (OnMouseLeftButtonDown), not here:
         // TerminalTabView releases the mouse capture in its PreviewMouseUp before this bubbling
         // handler runs, which clears _selectionAnchor — so the link gesture can't reliably fire here.
-        TerminalTextRange? normalized = NormalizeSelection(_selection);
-        if (!normalized.HasValue || normalized.Value.IsEmpty)
+        if (!HasSelection)
         {
             ClearSelection();
         }
 
         _selectionAnchor = null;
-        _selectionAnchorPoint = null;
-        _selectionDragStarted = false;
         // _blockSelectionMode is intentionally retained so drawing and copy continue to use block mode
         e.Handled = true;
     }
@@ -1468,12 +1116,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
         else
         {
-            ClearPendingLink();
+            _pendingLink = null;
         }
 
         _selectionAnchor = null;
-        _selectionAnchorPoint = null;
-        _selectionDragStarted = false;
         _blockSelectionMode = false;
     }
 
@@ -1486,10 +1132,8 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     /// <summary>Underlines + hand-cursors the link under <paramref name="point"/>, or clears the hover.</summary>
     private void UpdateHoveredLink(Point point)
     {
-        if (TryCreateTextPosition(point, out TerminalTextPosition position) &&
-            TryGetHyperlinkMatch(position.LineIndex, position.TextIndex, out TerminalHyperlinkMatch match))
+        if (TryCreateTextPosition(point, out TerminalTextPosition position) && HoverLinkAt(position))
         {
-            SetHoveredLink((position.LineIndex, match.StartColumn, match.EndColumn), match.Link);
             Cursor = Cursors.Hand;
         }
         else
@@ -1497,6 +1141,14 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             SetHoveredLink(null);
             ClearValue(CursorProperty);
         }
+    }
+
+    /// <summary>Underlines the link at <paramref name="position"/>, or clears the underline when there is none.</summary>
+    private bool HoverLinkAt(TerminalTextPosition position)
+    {
+        bool found = TryGetHyperlinkMatch(position, out TerminalHyperlinkMatch match);
+        SetHoveredLink(found ? (position.LineIndex, match.StartColumn, match.EndColumn) : null, match.Link);
+        return found;
     }
 
     private void SetHoveredLink((int Line, int StartColumn, int EndColumn)? value, TerminalHyperlink? oscLink = null)
@@ -1515,17 +1167,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     internal TerminalHyperlink? HoveredOscLinkForTests => _hoveredOscLink;
 
     /// <summary>Hovers the given text position as the pointer would; test seam.</summary>
-    internal void HoverTextPositionForTests(int lineIndex, int textIndex)
-    {
-        if (TryGetHyperlinkMatch(lineIndex, textIndex, out TerminalHyperlinkMatch match))
-        {
-            SetHoveredLink((lineIndex, match.StartColumn, match.EndColumn), match.Link);
-        }
-        else
-        {
-            SetHoveredLink(null);
-        }
-    }
+    internal void HoverTextPositionForTests(int lineIndex, int textIndex) => HoverLinkAt(new(lineIndex, textIndex));
 
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
@@ -1540,11 +1182,8 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             _metricsDirty = true;
             UpdateScrollMetrics();
             InvalidateVisual();
-            return;
         }
-
-        if (e.Property == BackgroundProperty ||
-            e.Property == ForegroundProperty)
+        else if (e.Property == BackgroundProperty || e.Property == ForegroundProperty)
         {
             InvalidateVisual();
         }
@@ -1559,24 +1198,21 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         foreach (TerminalLineSegmentLayout segment in line.Segments)
         {
             Color color = segment.Snapshot.Background;
-            if (color == painted)
+            if (color != painted)
             {
-                continue;
+                drawingContext.DrawRectangle(
+                    GetBrush(color), null, ColumnsRect(segment.StartCell, segment.Snapshot.CellLength, top, contentLeft));
             }
-
-            Rect rect = new(
-                contentLeft + (segment.StartCell * _cellSize.Width),
-                top,
-                Math.Max(0, segment.Snapshot.CellLength * _cellSize.Width),
-                _cellSize.Height);
-            drawingContext.DrawRectangle(GetBrush(color), null, rect);
         }
     }
+
+    private Rect ColumnsRect(int startColumn, int columns, double top, double contentLeft) => new(
+        contentLeft + (startColumn * _cellSize.Width), top, Math.Max(0, columns) * _cellSize.Width, _cellSize.Height);
 
     // The glyph under a block cursor is redrawn inside the cursor in a contrasting colour, the way
     // other terminals invert the cell, instead of being left under a translucent plate. The commands
     // for the one segment involved are cached: the cursor element repaints on every blink.
-    private (int Line, TerminalLineSegmentLayout Segment, Color Text, IDrawCommand[] Commands)? _cursorCellCommands;
+    private (int Line, TerminalLineSegmentLayout Segment, Color Text, DrawCommand[] Commands)? _cursorCellCommands;
 
     /// <summary>
     /// Paints the block cursor over the cell(s) at <paramref name="column"/> of rendered line
@@ -1589,13 +1225,8 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         EnsureMetrics();
         if (lineIndex < 0 || lineIndex >= _lines.Count ||
-            _cellSize.Width <= 0 || _cellSize.Height <= 0)
-        {
-            return false;
-        }
-
-        TerminalLineLayout line = _lines[lineIndex];
-        if (line.LineSize != TerminalLineSize.SingleWidth)
+            _cellSize.Width <= 0 || _cellSize.Height <= 0 ||
+            _lines[lineIndex] is var line && line.LineSize != TerminalLineSize.SingleWidth)
         {
             return false;
         }
@@ -1603,51 +1234,31 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         var cellRect = new Rect(new Point(0, 0), size);
         drawingContext.DrawRectangle(GetBrush(fill), null, cellRect);
 
-        TerminalLineSegmentLayout? found = null;
-        foreach (TerminalLineSegmentLayout segment in line.Segments)
-        {
-            if (column >= segment.StartCell && column < segment.StartCell + segment.Snapshot.CellLength)
-            {
-                found = segment;
-                break;
-            }
-        }
-
-        if (found is not { } cursorSegment || string.IsNullOrEmpty(cursorSegment.Snapshot.Text))
+        TerminalLineSegmentLayout cursorSegment = line.Segments.FirstOrDefault(segment =>
+            column >= segment.StartCell && column < segment.StartCell + segment.Snapshot.CellLength);
+        if (string.IsNullOrEmpty(cursorSegment.Snapshot.Text))
         {
             return true;
         }
 
         Color text = PickCursorTextColor(fill, cursorSegment.Snapshot.Background, cursorSegment.Snapshot.Foreground);
-        IDrawCommand[] commands;
-        if (_cursorCellCommands is { } cached &&
-            cached.Line == lineIndex && cached.Segment == cursorSegment && cached.Text == text)
-        {
-            commands = cached.Commands;
-        }
-        else
+        if (_cursorCellCommands is not { } cached ||
+            cached.Line != lineIndex || cached.Segment != cursorSegment || cached.Text != text)
         {
             ReleaseCursorCellCommands();
-            var built = new List<IDrawCommand>();
+            var built = new List<DrawCommand>();
             AppendSegmentCommands(built, cursorSegment with { Snapshot = cursorSegment.Snapshot with { Foreground = text } });
-            commands = built.ToArray();
-            _cursorCellCommands = (lineIndex, cursorSegment, text, commands);
+            cached = (lineIndex, cursorSegment, text, built.ToArray());
+            _cursorCellCommands = cached;
         }
 
         drawingContext.PushClip(new RectangleGeometry(cellRect));
-        try
+        foreach (DrawCommand command in cached.Commands)
         {
-            double offsetX = -(column * _cellSize.Width);
-            foreach (IDrawCommand command in commands)
-            {
-                command.Render(drawingContext, offsetX, 0);
-            }
-        }
-        finally
-        {
-            drawingContext.Pop();
+            command.Render(drawingContext, -(column * _cellSize.Width), 0);
         }
 
+        drawingContext.Pop();
         return true;
     }
 
@@ -1687,61 +1298,30 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     private void DrawSelection(
         DrawingContext drawingContext,
-        TerminalTextRange? selection,
+        TerminalTextRange range,
         int lineIndex,
         TerminalLineLayout line,
         double top,
         double contentLeft)
     {
-        if (!selection.HasValue)
-        {
-            return;
-        }
-
-        TerminalTextRange range = selection.Value;
         if (lineIndex < range.Start.LineIndex || lineIndex > range.End.LineIndex)
         {
             return;
         }
 
-        int startColumn = lineIndex == range.Start.LineIndex
-            ? line.TextCellMap.GetCellColumn(range.Start.TextIndex, preferTrailingEdge: false)
-            : 0;
-        int endColumn = lineIndex == range.End.LineIndex
-            ? line.TextCellMap.GetCellColumn(range.End.TextIndex, preferTrailingEdge: true)
-            : line.CellLength;
-        if (endColumn <= startColumn)
+        (int start, int end) = _blockSelectionMode
+            ? GetBlockColumnRange()
+            : (lineIndex == range.Start.LineIndex
+                    ? line.TextCellMap.GetCellColumn(range.Start.TextIndex, preferTrailingEdge: false)
+                    : 0,
+               lineIndex == range.End.LineIndex
+                    ? line.TextCellMap.GetCellColumn(range.End.TextIndex, preferTrailingEdge: true)
+                    : line.CellLength);
+        if (end > start)
         {
-            return;
+            drawingContext.DrawRectangle(
+                SelectionBackground ?? DefaultSelectionBrush, null, ColumnsRect(start, end - start, top, contentLeft));
         }
-
-        Rect rect = new(
-            contentLeft + (startColumn * _cellSize.Width),
-            top,
-            (endColumn - startColumn) * _cellSize.Width,
-            _cellSize.Height);
-        drawingContext.DrawRectangle(SelectionBackground ?? DefaultSelectionBrush, null, rect);
-    }
-
-    private void DrawBlockSelection(
-        DrawingContext drawingContext,
-        TerminalTextRange selection,
-        int lineIndex,
-        double top,
-        double contentLeft)
-    {
-        if (lineIndex < selection.Start.LineIndex || lineIndex > selection.End.LineIndex)
-        {
-            return;
-        }
-
-        var (leftColumn, rightColumn) = GetBlockColumnRange();
-        Rect rect = new(
-            contentLeft + (leftColumn * _cellSize.Width),
-            top,
-            (rightColumn - leftColumn) * _cellSize.Width,
-            _cellSize.Height);
-        drawingContext.DrawRectangle(SelectionBackground ?? DefaultSelectionBrush, null, rect);
     }
 
     // Builds the cached, ready-to-paint commands for one line. Positions are relative to the line's
@@ -1750,38 +1330,21 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // change, so OnRender no longer re-shapes every visible line on every frame.
     private LineDrawable BuildLineDrawable(TerminalLineLayout line)
     {
-        var commands = new List<IDrawCommand>();
+        // Images are pinned to a cell and never move the cursor, so the text of the rows they
+        // cover keeps being painted; they go at the head of the command list to paint behind it.
+        var commands = new List<DrawCommand>(line.Images.Select(CreateImageCommand).OfType<DrawCommand>());
+        int imageCommandCount = commands.Count;
         try
         {
             foreach (TerminalLineSegmentLayout segment in line.Segments)
             {
-                if (string.IsNullOrEmpty(segment.Snapshot.Text))
+                if (!string.IsNullOrEmpty(segment.Snapshot.Text))
                 {
-                    continue;
-                }
-
-                AppendSegmentCommands(commands, segment);
-            }
-
-            // Images are pinned to a cell and never move the cursor, so the text of the rows they
-            // cover keeps being painted; they go at the head of the command list to paint behind it.
-            var images = new List<IDrawCommand>();
-            foreach (TerminalImage image in line.Images)
-            {
-                if (TryCreateImageCommand(image, out ImageCommand command))
-                {
-                    images.Add(command);
+                    AppendSegmentCommands(commands, segment);
                 }
             }
 
-            if (images.Count == 0)
-            {
-                return new LineDrawable(commands.ToArray(), imageCommandCount: 0);
-            }
-
-            int imageCommandCount = images.Count;
-            images.AddRange(commands);
-            return new LineDrawable(images.ToArray(), imageCommandCount);
+            return new LineDrawable(commands.ToArray(), imageCommandCount);
         }
         catch
         {
@@ -1798,7 +1361,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // about the font selection gives the disagreement away. Handing a whole segment to one
     // FormattedText therefore slid every character after such a glyph one cell right for the rest of
     // the line, while its background, selection and cursor stayed on the grid.
-    private void AppendSegmentCommands(List<IDrawCommand> commands, TerminalLineSegmentLayout segment)
+    private void AppendSegmentCommands(List<DrawCommand> commands, TerminalLineSegmentLayout segment)
     {
         AnsiTerminalBuffer.TerminalRenderSegmentSnapshot snapshot = segment.Snapshot;
         string segText = snapshot.Text;
@@ -1814,16 +1377,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // Non-ASCII and width-sensitive segments must stay on the grid even when ligatures are on;
         // sending those through one FormattedText would reintroduce the same advance-width drift.
         FontFallbackResolver? fallback = _fontFallback;
-        if (_fontLigaturesEnabled &&
-            (IsLigatureSafeRun(segText, snapshot.CellLength) || RequiresTextShaping(segText)))
-        {
-            commands.Add(CreateRunCommand(
-                segText, primaryTypeface, fontWeight, foreground,
-                BuildDecorations(snapshot), startX, blink));
-            return;
-        }
-
-        if (fallback is null || _primaryGlyphTypeface is null)
+        if (fallback is null || _primaryGlyphTypeface is null ||
+            (_fontLigaturesEnabled &&
+             (IsLigatureSafeRun(segText, snapshot.CellLength) || RequiresTextShaping(segText))))
         {
             commands.Add(CreateRunCommand(
                 segText, primaryTypeface, fontWeight, foreground,
@@ -1835,7 +1391,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         bool bold = snapshot.Bold;
         bool ascii = TerminalTextCellMap.IsPrintableAscii(segText);
         int[] starts = ascii
-            ? GetSequentialStarts(segText.Length)
+            ? Enumerable.Range(0, segText.Length).ToArray()
             : StringInfo.ParseCombiningCharacters(segText);
         var glyphIndices = new List<ushort>();
         var advances = new List<double>();
@@ -1975,26 +1531,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         inset = Math.Max(0, (advance - width) / 2);
     }
 
-    private static bool IsLigatureSafeRun(string text, int cellLength)
-    {
-        if (text.Length == 0 || text.Length != cellLength)
-        {
-            return false;
-        }
-
-        // The terminal width table gives every printable ASCII scalar one cell, and programming
-        // fonts define their ASCII glyphs on one common advance. Unicode, combining marks, emoji,
-        // and fallback fonts do not have that guarantee and therefore use the grid path above.
-        foreach (char ch in text)
-        {
-            if (ch > 0x7F || char.IsControl(ch))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    // The terminal width table gives every printable ASCII scalar one cell, and programming
+    // fonts define their ASCII glyphs on one common advance. Unicode, combining marks, emoji,
+    // and fallback fonts do not have that guarantee and therefore use the grid path above.
+    private static bool IsLigatureSafeRun(string text, int cellLength) =>
+        text.Length > 0 && text.Length == cellLength && !text.AsSpan().ContainsAnyExceptInRange(' ', '~');
 
     // GlyphRun only consumes nominal glyph mappings. These scripts need the shaping engine to
     // form joining/contextual glyphs and, for the RTL ranges, to resolve visual order as well.
@@ -2024,13 +1565,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         foreach (Rune rune in text.EnumerateRunes())
         {
-            int value = rune.Value;
-            foreach ((int start, int end) in ComplexShapingRanges)
+            if (rune.Value >= ComplexShapingRanges[0].Start &&
+                Array.Exists(ComplexShapingRanges, range => rune.Value >= range.Start && rune.Value <= range.End))
             {
-                if (value >= start && value <= end)
-                {
-                    return true;
-                }
+                return true;
             }
         }
 
@@ -2049,20 +1587,14 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     /// </summary>
     private static int CountFollowingBlankCells(string text, int[] starts, int index)
     {
-        int cells = 0;
-        for (int i = index; i < starts.Length; i++)
+        int end = index;
+        while (end < starts.Length && text[starts[end]] == ' ' &&
+            (end + 1 < starts.Length ? starts[end + 1] : text.Length) == starts[end] + 1)
         {
-            int start = starts[i];
-            int end = i + 1 < starts.Length ? starts[i + 1] : text.Length;
-            if (end - start != 1 || text[start] != ' ')
-            {
-                break;
-            }
-
-            cells++;
+            end++;
         }
 
-        return cells;
+        return end - index;
     }
 
     /// <summary>
@@ -2108,20 +1640,18 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         bool bold,
         FontFallbackResolver fallback)
     {
-        GlyphTypeface? resolved = fallback.Resolve(rune.Value);
-        if (resolved is null)
+        if (fallback.Resolve(rune.Value) is not { } use)
         {
             return default;
         }
 
-        GlyphTypeface? variant = ResolveGlyphVariant(resolved, primaryTypeface, italic, bold);
-        GlyphTypeface use = variant is not null && variant.CharacterToGlyphMap.ContainsKey(rune.Value)
-            ? variant
-            : resolved;
-        if (!use.CharacterToGlyphMap.TryGetValue(rune.Value, out ushort glyphIndex))
+        if (ResolveGlyphVariant(use, primaryTypeface, italic, bold) is { } variant &&
+            variant.CharacterToGlyphMap.ContainsKey(rune.Value))
         {
-            return default;
+            use = variant;
         }
+
+        ushort glyphIndex = use.CharacterToGlyphMap[rune.Value];
 
         // GlyphTypeface.AdvanceWidths are normalized to the em square. Convert them to the same
         // DIPs used by GlyphRun's renderingEmSize before comparing against the terminal cell width.
@@ -2133,17 +1663,6 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     private static bool TryGetSingleRune(ReadOnlySpan<char> element, out Rune rune) =>
         Rune.DecodeFromUtf16(element, out rune, out int consumed) == System.Buffers.OperationStatus.Done &&
         consumed == element.Length;
-
-    private static int[] GetSequentialStarts(int length)
-    {
-        var starts = new int[length];
-        for (int index = 0; index < length; index++)
-        {
-            starts[index] = index;
-        }
-
-        return starts;
-    }
 
     private GlyphTypeface? ResolveGlyphVariant(
         GlyphTypeface resolved,
@@ -2163,14 +1682,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             typeface = new Typeface(typeface.FontFamily, typeface.Style, FontWeights.SemiBold, typeface.Stretch);
         }
 
-        GlyphTypeface? variant = typeface.TryGetGlyphTypeface(out GlyphTypeface? glyphTypeface)
-            ? glyphTypeface
-            : null;
-        _glyphVariants[key] = variant;
-        return variant;
+        typeface.TryGetGlyphTypeface(out GlyphTypeface? variant);
+        return _glyphVariants[key] = variant;
     }
 
-    private IDrawCommand CreateClusterFallbackCommand(
+    private DrawCommand CreateClusterFallbackCommand(
         string element,
         Typeface primaryTypeface,
         bool italic,
@@ -2184,14 +1700,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         GlyphTypeface? resolved = Rune.TryGetRuneAt(element, 0, out Rune first)
             ? fallback.Resolve(first.Value)
             : null;
-        var formatted = new FormattedText(
-            element,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            ResolveTypeface(resolved, primaryTypeface, italic),
-            FontSize,
-            foreground,
-            _pixelsPerDip);
+        FormattedText formatted = Format(element, ResolveTypeface(resolved, primaryTypeface, italic), foreground);
         formatted.SetFontWeight(fontWeight);
 
         double width = formatted.WidthIncludingTrailingWhitespace;
@@ -2203,57 +1712,39 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // drifted with it. They belong to the cells, not to the glyphs, so they are drawn across the
     // segment's own cell span - the same span its background rectangle covers.
     private void AppendDecorationCommands(
-        List<IDrawCommand> commands,
+        List<DrawCommand> commands,
         AnsiTerminalBuffer.TerminalRenderSegmentSnapshot snapshot,
         double x,
         double width,
         Brush foreground,
         bool blink)
     {
-        if (snapshot.UnderlineStyle == UnderlineStyle.None && !snapshot.Strikethrough && !snapshot.Overline)
-        {
-            return;
-        }
-
         GlyphTypeface metrics = _primaryGlyphTypeface!;
         double size = FontSize;
-
+        double underlineThickness = Math.Max(1.0, metrics.UnderlineThickness * size);
         if (snapshot.UnderlineStyle != UnderlineStyle.None)
         {
-            Brush brush = snapshot.UnderlineColor is Color color
-                ? GetBrush(color)
-                : foreground;
-            double thickness = Math.Max(1.0, metrics.UnderlineThickness * size);
+            Brush brush = snapshot.UnderlineColor is Color color ? GetBrush(color) : foreground;
             double y = _baselineY - (metrics.UnderlinePosition * size);
-            Pen pen = CreateDecorationPen(brush, thickness, snapshot.UnderlineStyle);
-            commands.Add(new DecorationCommand(pen, x, width, y, blink));
+            Add(brush, underlineThickness, y, snapshot.UnderlineStyle);
             if (snapshot.UnderlineStyle == UnderlineStyle.Double)
             {
-                commands.Add(new DecorationCommand(pen, x, width, y + thickness + 1, blink));
+                Add(brush, underlineThickness, y + underlineThickness + 1);
             }
         }
 
         if (snapshot.Strikethrough)
         {
-            double thickness = Math.Max(1.0, metrics.StrikethroughThickness * size);
-            commands.Add(new DecorationCommand(
-                CreateDecorationPen(foreground, thickness, UnderlineStyle.Single),
-                x,
-                width,
-                _baselineY - (metrics.StrikethroughPosition * size),
-                blink));
+            Add(foreground, Math.Max(1.0, metrics.StrikethroughThickness * size), _baselineY - (metrics.StrikethroughPosition * size));
         }
 
         if (snapshot.Overline)
         {
-            double thickness = Math.Max(1.0, metrics.UnderlineThickness * size);
-            commands.Add(new DecorationCommand(
-                CreateDecorationPen(foreground, thickness, UnderlineStyle.Single),
-                x,
-                width,
-                Math.Max(thickness / 2, _baselineY - (metrics.Baseline * size)),
-                blink));
+            Add(foreground, underlineThickness, Math.Max(underlineThickness / 2, _baselineY - (metrics.Baseline * size)));
         }
+
+        void Add(Brush brush, double thickness, double y, UnderlineStyle style = UnderlineStyle.Single) =>
+            commands.Add(new DecorationCommand(CreateDecorationPen(brush, thickness, style), x, width, y, blink));
     }
 
     private static Pen CreateDecorationPen(Brush brush, double thickness, UnderlineStyle style)
@@ -2267,29 +1758,22 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
                 _ => DashStyles.Solid
             }
         };
-        if (pen.CanFreeze)
-        {
-            pen.Freeze();
-        }
-
+        pen.Freeze();
         return pen;
     }
 
     // Positions one image relative to its anchor line's top-left. Cells win over pixels; when only
     // one axis is given and the aspect ratio is preserved, the other is derived from the bitmap.
-    private bool TryCreateImageCommand(TerminalImage image, out ImageCommand command)
+    private ImageCommand? CreateImageCommand(TerminalImage image)
     {
-        command = null!;
-        BitmapSource? bitmap = GetBitmap(image);
-        if (bitmap is null)
+        if (GetBitmap(image) is not { } bitmap)
         {
-            return false;
+            return null;
         }
 
         if (image.Tile is { } tile)
         {
-            command = CreateTileCommand(image, tile, bitmap);
-            return true;
+            return CreateTileCommand(image, tile, bitmap);
         }
 
         double width = image.WidthCells is int widthCells
@@ -2317,10 +1801,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             height = scaledHeight * _cellSize.Height;
         }
 
-        command = new ImageCommand(
+        return new ImageCommand(
             bitmap,
             new Rect(image.Column * _cellSize.Width, 0, Math.Max(1, width), Math.Max(1, height)));
-        return true;
     }
 
     // Kitty placeholders: the picture is fitted into the placement's box with its aspect ratio kept and
@@ -2343,11 +1826,17 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
             new Rect(x, 0, (image.WidthCells ?? 1) * _cellSize.Width, _cellSize.Height));
     }
 
+    // Decoded bitmaps are cached so scrolling does not re-decode, but a line scrolling out of the
+    // layout cache does not evict its images, and a=p placements each get their own record. The
+    // cache is therefore bounded by decoded size and evicted least-recently-used; a bitmap still
+    // referenced by a live drawable stays alive through that reference, so eviction is safe.
     private BitmapSource? GetBitmap(TerminalImage image)
     {
         if (_imageCache.TryGetValue(image.Data, out BitmapSource? cached))
         {
-            TouchImageCacheEntry(image.Data);
+            // Most recently used goes last.
+            _imageCacheOrder.Remove(image.Data);
+            _imageCacheOrder.Add(image.Data);
             return cached;
         }
 
@@ -2385,37 +1874,14 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         _imageCache[image.Data] = bitmap;
         _imageCacheOrder.Add(image.Data);
         _imageCacheBytes += EstimateBitmapBytes(bitmap);
-        TrimImageCache();
-        return bitmap;
-    }
-
-    // Decoded bitmaps are cached so scrolling does not re-decode, but a line scrolling out of the
-    // layout cache does not evict its images, and a=p placements each get their own record. The
-    // cache is therefore bounded by decoded size and evicted least-recently-used; a bitmap still
-    // referenced by a live drawable stays alive through that reference, so eviction is safe.
-    private void TouchImageCacheEntry(byte[] payload)
-    {
-        int index = _imageCacheOrder.LastIndexOf(payload);
-        if (index < 0 || index == _imageCacheOrder.Count - 1)
-        {
-            return;
-        }
-
-        _imageCacheOrder.RemoveAt(index);
-        _imageCacheOrder.Add(payload);
-    }
-
-    private void TrimImageCache()
-    {
         while (_imageCacheBytes > MaxImageCacheBytes && _imageCacheOrder.Count > 1)
         {
-            byte[] oldest = _imageCacheOrder[0];
+            _imageCache.Remove(_imageCacheOrder[0], out BitmapSource? evicted);
             _imageCacheOrder.RemoveAt(0);
-            if (_imageCache.Remove(oldest, out BitmapSource? evicted))
-            {
-                _imageCacheBytes -= EstimateBitmapBytes(evicted);
-            }
+            _imageCacheBytes -= EstimateBitmapBytes(evicted);
         }
+
+        return bitmap;
     }
 
     private static long EstimateBitmapBytes(BitmapSource? bitmap) =>
@@ -2424,7 +1890,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     // Builds a position-relative paint command for one same-font run. With ligatures enabled,
     // primary-font runs are shaped through TextFormatter (honoring OpenType liga/calt); wide and
     // fallback runs always use FormattedText so they keep exact cell-by-cell placement.
-    private IDrawCommand CreateRunCommand(
+    private DrawCommand CreateRunCommand(
         string text,
         Typeface typeface,
         FontWeight fontWeight,
@@ -2435,18 +1901,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         if (_fontLigaturesEnabled)
         {
-            TextLine line = FormatLigatureRun(text, typeface, fontWeight, foreground, decorations);
-            return new TextLineCommand(line, relativeX, blink);
+            return new TextLineCommand(FormatLigatureRun(text, typeface, fontWeight, foreground, decorations), relativeX, blink);
         }
 
-        var formatted = new FormattedText(
-            text,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            typeface,
-            FontSize,
-            foreground,
-            _pixelsPerDip);
+        FormattedText formatted = Format(text, typeface, foreground);
         formatted.SetFontWeight(fontWeight);
         if (decorations is not null)
         {
@@ -2455,6 +1913,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
         return new FormattedTextCommand(formatted, relativeX, scale: 1.0, fitAnchorY: 0, blink);
     }
+
+    private FormattedText Format(string text, Typeface typeface, Brush foreground) => new(
+        text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, FontSize, foreground, _pixelsPerDip);
 
     private TextLine FormatLigatureRun(
         string text,
@@ -2537,14 +1998,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         // Font metrics changed, so any glyphs shaped against the old typeface/size are stale.
         _lines.InvalidateDrawables();
         ReleaseCursorCellCommands();
-        var text = new FormattedText(
-            "W",
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            _typeface,
-            FontSize,
-            Foreground ?? DefaultForegroundBrush,
-            _pixelsPerDip);
+        FormattedText text = Format("W", _typeface, Foreground ?? DefaultForegroundBrush);
         double measuredHeight = Math.Max(1.0, text.Height);
         _cellSize = new Size(
             Math.Max(1.0, text.WidthIncludingTrailingWhitespace),
@@ -2587,80 +2041,36 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         EnsureMetrics();
         Thickness padding = Padding;
         _scrollState.UpdateMetrics(new TerminalScrollContentMetrics(
-            _maxCellLength,
-            _lines.Count,
-            _cellSize.Width,
-            _cellSize.Height,
-            padding.Left,
-            padding.Top,
-            padding.Right,
-            padding.Bottom));
+            _maxCellLength, _lines.Count, _cellSize.Width, _cellSize.Height,
+            padding.Left, padding.Top, padding.Right, padding.Bottom));
         if (!TerminalScrollState.AreClose(ExtentWidth, _lastReportedExtentWidth) ||
             !TerminalScrollState.AreClose(ExtentHeight, _lastReportedExtentHeight))
         {
             if (ScrollOwner is not null)
             {
-                _lastReportedExtentWidth = ExtentWidth;
-                _lastReportedExtentHeight = ExtentHeight;
+                (_lastReportedExtentWidth, _lastReportedExtentHeight) = (ExtentWidth, ExtentHeight);
                 ScrollOwner.InvalidateScrollInfo();
             }
         }
     }
 
-    private Size ResolveViewportSize(Size constraint)
-    {
-        (double width, double height) = _scrollState.ResolveViewport(constraint.Width, constraint.Height);
-        return new Size(width, height);
-    }
-
-    private void CoerceSelection()
-    {
-        if (!_selection.HasValue)
-        {
-            return;
-        }
-
-        TerminalTextRange range = _selection.Value;
-        if (_lines.Count == 0)
-        {
-            _selection = null;
-            return;
-        }
-
-        _selection = new TerminalTextRange(
-            CoerceTextPosition(range.Start),
-            CoerceTextPosition(range.End));
-    }
+    private void CoerceSelection() =>
+        _selection = TerminalSelectionSearchModel.ClampRange(SelectionLines, _selection);
 
     private void CoerceKeyboardCursor()
     {
-        _keyboardCursor = _lines.Count == 0
-            ? new TerminalTextPosition(0, 0)
-            : CoerceTextPosition(_keyboardCursor);
-        if (_keyboardAnchor.HasValue)
+        _keyboardCursor = TerminalSelectionSearchModel.ClampPosition(SelectionLines, _keyboardCursor);
+        if (_keyboardAnchor is { } anchor)
         {
-            _keyboardAnchor = _lines.Count == 0
-                ? new TerminalTextPosition(0, 0)
-                : CoerceTextPosition(_keyboardAnchor.Value);
+            _keyboardAnchor = TerminalSelectionSearchModel.ClampPosition(SelectionLines, anchor);
         }
-    }
-
-    private TerminalTextPosition CoerceTextPosition(TerminalTextPosition position)
-        => TerminalSelectionSearchModel.ClampPosition(SelectionLines, position);
-
-    private void SelectRange(TerminalTextRange range)
-    {
-        _blockSelectionMode = false;
-        _selection = NormalizeSelection(range);
-        BringSelectionIntoView();
-        InvalidateVisual();
     }
 
     internal void SelectRange(
         TerminalTextRange range,
-        bool blockSelection,
-        double blockAnchorCellColumn,
-        double blockCurrentCellColumn)
+        bool blockSelection = false,
+        double blockAnchorCellColumn = 0,
+        double blockCurrentCellColumn = 0)
     {
         _blockSelectionMode = blockSelection;
         _blockAnchorCellColumn = blockAnchorCellColumn;
@@ -2672,14 +2082,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     private void BringSelectionIntoView()
     {
-        TerminalTextRange? selection = NormalizeSelection(_selection);
-        if (!selection.HasValue)
-        {
-            return;
-        }
-
-        TerminalTextRange range = selection.Value;
-        if (range.Start.LineIndex >= _lines.Count)
+        if (_selection is not { } range || range.Start.LineIndex >= _lines.Count)
         {
             return;
         }
@@ -2696,18 +2099,10 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     private bool TryCreateTextPosition(Point point, out TerminalTextPosition position)
     {
-        position = default;
-        if (!TryGetTextPositionFromPoint(point, out int lineIndex, out int textIndex))
-        {
-            return false;
-        }
-
+        bool found = TryGetTextPositionFromPoint(point, out int lineIndex, out int textIndex);
         position = new TerminalTextPosition(lineIndex, textIndex);
-        return true;
+        return found;
     }
-
-    private bool TryGetHyperlink(int lineIndex, int textIndex, out string? target)
-        => TryGetHyperlinkRegion(lineIndex, textIndex, out target, out _, out _);
 
     /// <summary>
     /// Whether a link (OSC 8 or a detected URL/file path) lies under <paramref name="point"/>.
@@ -2716,8 +2111,7 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     /// </summary>
     internal bool HasHyperlinkAt(Point point)
         => TryCreateTextPosition(point, out TerminalTextPosition position) &&
-           TryGetHyperlink(position.LineIndex, position.TextIndex, out string? target) &&
-           !string.IsNullOrEmpty(target);
+           TryGetHyperlinkMatch(position, out TerminalHyperlinkMatch match) && match.Target.Length > 0;
 
     /// <summary>A Ctrl+press armed a link that the release (or a drag) has not consumed yet.</summary>
     internal bool HasPendingLink => _pendingLink is not null;
@@ -2727,53 +2121,20 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     /// line (used to draw the hover underline). Matches an OSC 8 hyperlink segment first, then a
     /// bare URL/file path detected in the plain text.
     /// </summary>
-    private bool TryGetHyperlinkRegion(int lineIndex, int textIndex, out string? target, out int startColumn, out int endColumn)
-    {
-        target = null;
-        startColumn = 0;
-        endColumn = 0;
-        if (!TryGetHyperlinkMatch(lineIndex, textIndex, out TerminalHyperlinkMatch match))
-        {
-            return false;
-        }
-
-        target = match.Target;
-        startColumn = match.StartColumn;
-        endColumn = match.EndColumn;
-        return true;
-    }
-
-    private bool TryGetHyperlinkMatch(int lineIndex, int textIndex, out TerminalHyperlinkMatch match)
+    private bool TryGetHyperlinkMatch(TerminalTextPosition position, out TerminalHyperlinkMatch match)
     {
         match = default;
-        if (lineIndex < 0 || lineIndex >= _lines.Count)
-        {
-            return false;
-        }
-
-        TerminalLineLayout line = _lines[lineIndex];
-        return TerminalHyperlinkDetector.TryResolve(
-            line.Text,
-            line.TextCellMap,
-            line.HyperlinkSegments,
-            textIndex,
-            out match);
+        return position.LineIndex >= 0 && position.LineIndex < _lines.Count &&
+            _lines[position.LineIndex] is var line &&
+            TerminalHyperlinkDetector.TryResolve(
+                line.Text, line.TextCellMap, line.HyperlinkSegments, position.TextIndex, out match);
     }
 
     private static TerminalTextRange? NormalizeSelection(TerminalTextRange? selection)
         => TerminalSelectionSearchModel.Normalize(selection);
 
-    private Brush GetBrush(Color color)
-    {
-        if (_brushCache.TryGetValue(color, out SolidColorBrush? brush))
-        {
-            return brush;
-        }
-
-        brush = CreateFrozenBrush(color);
-        _brushCache[color] = brush;
-        return brush;
-    }
+    private Brush GetBrush(Color color) =>
+        _brushCache.TryGetValue(color, out SolidColorBrush? brush) ? brush : _brushCache[color] = CreateFrozenBrush(color);
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
     {
@@ -2784,43 +2145,52 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
     // A line's shaped, position-relative paint commands, reused across repaints. Disposing it
     // releases any unmanaged text resources held by its commands (e.g. TextLine).
-    private sealed class LineDrawable : IDisposable
+    private sealed class LineDrawable(DrawCommand[] commands, int imageCommandCount) : IDisposable
     {
-        private IDrawCommand[] _commands;
-
-        public LineDrawable(IDrawCommand[] commands, int imageCommandCount)
-        {
-            _commands = commands;
-            ImageCommandCount = imageCommandCount;
-        }
-
         /// <summary>Images sit at the head of this list so they paint behind the line's text.</summary>
-        public IDrawCommand[] Commands => _commands;
+        public DrawCommand[] Commands { get; private set; } = commands;
 
         /// <summary>
         /// How many leading entries of <see cref="Commands"/> are images. OnRender paints every
         /// visible line's backgrounds, then all images, then all text, so the two halves are
         /// rendered in separate passes.
         /// </summary>
-        public int ImageCommandCount { get; }
+        public int ImageCommandCount { get; } = imageCommandCount;
 
         public void Dispose()
         {
-            IDrawCommand[] commands = _commands;
-            _commands = [];
+            DrawCommand[] commands = Commands;
+            Commands = [];
             DisposableResourceOwner.DisposeAllBestEffort(commands.OfType<IDisposable>());
         }
     }
 
     // A single run's paint operation, positioned relative to its line's top-left. OnRender supplies
     // the current (offsetX, offsetY) to translate it into device coordinates.
-    private interface IDrawCommand
+    private abstract class DrawCommand(bool blink)
     {
         // True when the run carries the SGR 5/6 blink attribute; OnRender skips it on the blink-off
         // phase so the text disappears and reappears on the shared cadence.
-        bool Blink { get; }
+        public bool Blink => blink;
 
-        void Render(DrawingContext drawingContext, double offsetX, double offsetY);
+        public abstract void Render(DrawingContext drawingContext, double offsetX, double offsetY);
+
+        // Shrinks an over-wide glyph into the cells it owns. The scale is uniform - squeezing only the
+        // horizontal axis turns a warning triangle into a sliver - anchored at the left edge of the
+        // cell so the glyph's width maps onto its span exactly, and vertically at the middle of the row
+        // so the smaller glyph stays where the eye expects it instead of sinking to the baseline.
+        protected static bool PushFit(DrawingContext drawingContext, double scale, double anchorX, double anchorY)
+        {
+            if (scale >= 1.0)
+            {
+                return false;
+            }
+
+            var transform = new ScaleTransform(scale, scale, anchorX, anchorY);
+            transform.Freeze();
+            drawingContext.PushTransform(transform);
+            return true;
+        }
     }
 
     private sealed class FormattedTextCommand(
@@ -2828,23 +2198,17 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         double relativeX,
         double scale,
         double fitAnchorY,
-        bool blink) : IDrawCommand
+        bool blink) : DrawCommand(blink)
     {
-        public bool Blink => blink;
-
-        public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
+        public override void Render(DrawingContext drawingContext, double offsetX, double offsetY)
         {
             var origin = new Point(relativeX + offsetX, offsetY);
-            if (scale >= 1.0)
-            {
-                drawingContext.DrawText(text, origin);
-                return;
-            }
-
-            drawingContext.PushTransform(
-                CreateFitTransform(scale, origin.X, fitAnchorY + offsetY));
+            bool fitted = PushFit(drawingContext, scale, origin.X, fitAnchorY + offsetY);
             drawingContext.DrawText(text, origin);
-            drawingContext.Pop();
+            if (fitted)
+            {
+                drawingContext.Pop();
+            }
         }
     }
 
@@ -2863,13 +2227,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         Brush foreground,
         double scale,
         double fitAnchorY,
-        bool blink) : IDrawCommand
+        bool blink) : DrawCommand(blink)
     {
         private GlyphRun? _run;
 
-        public bool Blink => blink;
-
-        public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
+        public override void Render(DrawingContext drawingContext, double offsetX, double offsetY)
         {
             var origin = new Point(relativeX + offsetX, baselineY + offsetY);
             // The origin is what moves between repaints, and a GlyphRun bakes it in, so the run is
@@ -2891,24 +2253,18 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
                 caretStops: null,
                 language: null);
 
-            if (scale >= 1.0)
-            {
-                drawingContext.DrawGlyphRun(foreground, run);
-                return;
-            }
-
-            drawingContext.PushTransform(CreateFitTransform(scale, origin.X, fitAnchorY + offsetY));
+            bool fitted = PushFit(drawingContext, scale, origin.X, fitAnchorY + offsetY);
             drawingContext.DrawGlyphRun(foreground, run);
-            drawingContext.Pop();
+            if (fitted)
+            {
+                drawingContext.Pop();
+            }
         }
     }
 
-    private sealed class DecorationCommand(Pen pen, double relativeX, double width, double relativeY, bool blink)
-        : IDrawCommand
+    private sealed class DecorationCommand(Pen pen, double relativeX, double width, double relativeY, bool blink) : DrawCommand(blink)
     {
-        public bool Blink => blink;
-
-        public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
+        public override void Render(DrawingContext drawingContext, double offsetX, double offsetY)
         {
             double y = relativeY + offsetY;
             drawingContext.DrawLine(
@@ -2918,35 +2274,20 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
         }
     }
 
-    // Shrinks an over-wide glyph into the cells it owns. The scale is uniform - squeezing only the
-    // horizontal axis turns a warning triangle into a sliver - anchored at the left edge of the
-    // cell so the glyph's width maps onto its span exactly, and vertically at the middle of the row
-    // so the smaller glyph stays where the eye expects it instead of sinking to the baseline.
-    private static Transform CreateFitTransform(double scale, double anchorX, double anchorY)
+    private sealed class TextLineCommand(TextLine line, double relativeX, bool blink) : DrawCommand(blink), IDisposable
     {
-        var transform = new ScaleTransform(scale, scale, anchorX, anchorY);
-        transform.Freeze();
-        return transform;
-    }
-
-    private sealed class TextLineCommand(TextLine line, double relativeX, bool blink) : IDrawCommand, IDisposable
-    {
-        public bool Blink => blink;
-
-        public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
+        public override void Render(DrawingContext drawingContext, double offsetX, double offsetY)
             => line.Draw(drawingContext, new Point(relativeX + offsetX, offsetY), InvertAxes.None);
 
         public void Dispose() => line.Dispose();
     }
 
-    private sealed class ImageCommand(BitmapSource image, Rect rect, Rect? clip = null) : IDrawCommand
+    private sealed class ImageCommand(BitmapSource image, Rect rect, Rect? clip = null) : DrawCommand(blink: false)
     {
-        public bool Blink => false;
-
         /// <summary>The area painted, relative to the anchor line.</summary>
         public Rect Rect => clip ?? rect;
 
-        public void Render(DrawingContext drawingContext, double offsetX, double offsetY)
+        public override void Render(DrawingContext drawingContext, double offsetX, double offsetY)
         {
             var target = new Rect(rect.X + offsetX, rect.Y + offsetY, rect.Width, rect.Height);
             if (clip is not { } area)
@@ -2968,12 +2309,9 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         public override TextRun GetTextRun(int textSourceCharacterIndex)
         {
-            if (textSourceCharacterIndex >= text.Length)
-            {
-                return new TextEndOfParagraph(1);
-            }
-
-            return new TextCharacters(text, textSourceCharacterIndex, text.Length - textSourceCharacterIndex, properties);
+            return textSourceCharacterIndex >= text.Length
+                ? new TextEndOfParagraph(1)
+                : new TextCharacters(text, textSourceCharacterIndex, text.Length - textSourceCharacterIndex, properties);
         }
 
         public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int textSourceCharacterIndexLimit)
@@ -3001,30 +2339,18 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
     {
         private static readonly TextRunTypographyProperties Typography = new LigatureTypographyProperties();
 
-        private readonly Typeface _typeface;
-        private readonly double _emSize;
-        private readonly Brush _foreground;
-        private readonly TextDecorationCollection? _decorations;
-
         public LigatureRunProperties(
-            Typeface typeface,
-            double emSize,
-            double pixelsPerDip,
-            Brush foreground,
-            TextDecorationCollection? decorations)
+            Typeface typeface, double emSize, double pixelsPerDip, Brush foreground, TextDecorationCollection? decorations)
         {
-            _typeface = typeface;
-            _emSize = emSize;
-            _foreground = foreground;
-            _decorations = decorations;
+            (Typeface, FontRenderingEmSize, ForegroundBrush, TextDecorations) = (typeface, emSize, foreground, decorations);
             PixelsPerDip = pixelsPerDip;
         }
 
-        public override Typeface Typeface => _typeface;
-        public override double FontRenderingEmSize => _emSize;
-        public override double FontHintingEmSize => _emSize;
-        public override TextDecorationCollection? TextDecorations => _decorations;
-        public override Brush ForegroundBrush => _foreground;
+        public override Typeface Typeface { get; }
+        public override double FontRenderingEmSize { get; }
+        public override double FontHintingEmSize => FontRenderingEmSize;
+        public override TextDecorationCollection? TextDecorations { get; }
+        public override Brush ForegroundBrush { get; }
         public override Brush? BackgroundBrush => null;
         public override CultureInfo CultureInfo => CultureInfo.CurrentCulture;
         public override TextEffectCollection? TextEffects => null;
@@ -3087,20 +2413,11 @@ public sealed partial class TerminalSurfaceControl : Control, IScrollInfo
 
         public TerminalSelectionLine this[int index]
         {
-            get
-            {
-                TerminalLineLayout line = lines[index];
-                return new TerminalSelectionLine(line.Text, line.TextCellMap);
-            }
+            get => lines[index] is var line ? new TerminalSelectionLine(line.Text, line.TextCellMap) : default;
         }
 
-        public IEnumerator<TerminalSelectionLine> GetEnumerator()
-        {
-            for (int index = 0; index < Count; index++)
-            {
-                yield return this[index];
-            }
-        }
+        public IEnumerator<TerminalSelectionLine> GetEnumerator() =>
+            Enumerable.Range(0, Count).Select(index => this[index]).GetEnumerator();
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
