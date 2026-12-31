@@ -2685,9 +2685,11 @@ internal sealed partial class AnsiTerminalBuffer
 
                 break;
             case 'B':
+            case 'e':
                 _cursorRow = Math.Min(GetBottomRowLimit(), _cursorRow + GetParameter(parameters, 0, 1));
                 break;
             case 'C':
+            case 'a':
                 _cursorColumn = Math.Min(_leftRightMarginEnabled ? _rightMargin : _columns - 1, _cursorColumn + GetParameter(parameters, 0, 1));
                 break;
             case 'D':
@@ -2702,6 +2704,7 @@ internal sealed partial class AnsiTerminalBuffer
                 _cursorColumn = 0;
                 break;
             case 'G':
+            case '`':
                 {
                     int colParam = GetParameter(parameters, 0, 1) - 1;
                     int minCol = _leftRightMarginEnabled ? _leftMargin : 0;
@@ -2743,32 +2746,11 @@ internal sealed partial class AnsiTerminalBuffer
             case 'Z':
                 MoveToPreviousTabStop(GetParameter(parameters, 0, 1));
                 break;
-            case 'a':
-                {
-                    int rightLimit = _leftRightMarginEnabled ? _rightMargin : _columns - 1;
-                    _cursorColumn = Math.Min(
-                        rightLimit,
-                        _cursorColumn + GetParameter(parameters, 0, 1));
-                    break;
-                }
-            case '`':
-                {
-                    int colParam = GetParameter(parameters, 0, 1) - 1;
-                    int minCol = _leftRightMarginEnabled ? _leftMargin : 0;
-                    int maxCol = _leftRightMarginEnabled ? _rightMargin : _columns - 1;
-                    _cursorColumn = Math.Clamp(colParam, minCol, maxCol);
-                    break;
-                }
             case 'b':
                 RepeatLastPrintedCluster(GetParameter(parameters, 0, 1));
                 break;
             case 'd':
                 SetCursorRow(GetParameter(parameters, 0, 1));
-                break;
-            case 'e':
-                _cursorRow = Math.Min(
-                    GetBottomRowLimit(),
-                    _cursorRow + GetParameter(parameters, 0, 1));
                 break;
             case 'c':
                 DispatchDeviceAttributes(isPrivate, isSecondary);
@@ -3257,37 +3239,7 @@ internal sealed partial class AnsiTerminalBuffer
 
     private void ReportPrivateModeState(int mode)
     {
-        int state = mode switch
-        {
-            1 => _applicationCursorKeys ? 1 : 2,
-            3 => _columns == 132 ? 1 : 2,
-            5 => _screenReverse ? 1 : 2,
-            6 => _originMode ? 1 : 2,
-            7 => _autoWrapEnabled ? 1 : 2,
-            12 => _cursorBlinkEnabled ? 1 : 2,
-            25 => _cursorVisible ? 1 : 2,
-            47 or 1047 => _primaryScreenBackup is not null && !_syntheticAlternateScreenActive ? 1 : 2,
-            66 => _applicationKeypad ? 1 : 2,
-            1000 => _mouseTrackingMode == TerminalMouseTrackingMode.Normal ? 1 : 2,
-            9 => _mouseTrackingMode == TerminalMouseTrackingMode.X10 ? 1 : 2,
-            1002 => _mouseTrackingMode == TerminalMouseTrackingMode.ButtonEvent ? 1 : 2,
-            1003 => _mouseTrackingMode == TerminalMouseTrackingMode.AnyEvent ? 1 : 2,
-            1004 => _focusReportingEnabled ? 1 : 2,
-            1005 => _useUtf8MouseEncoding ? 1 : 2,
-            1006 => _useSgrMouseEncoding ? 1 : 2,
-            1007 => _alternateScrollEnabled ? 1 : 2,
-            1015 => _useUrxvtMouseEncoding ? 1 : 2,
-            1016 => _mousePixelMode ? 1 : 2,
-            1049 => _primaryScreenBackup is not null && !_syntheticAlternateScreenActive ? 1 : 2,
-            2004 => _bracketedPasteEnabled ? 1 : 2,
-            2026 => _synchronizedUpdateActive ? 1 : 2,
-            69 => _leftRightMarginEnabled ? 1 : 2,
-            8 => _autoRepeatKeys ? 1 : 2,
-            45 => _reverseWraparound ? 1 : 2,
-            1034 => _eightBitInput ? 1 : 2,
-            1036 or 1039 => _altSendsEscape ? 1 : 2,
-            _ => 0
-        };
+        int state = GetPrivateMode(mode) switch { true => 1, false => 2, null => 0 };
         EmitInputSequence($"[?{mode};{state}$y");
     }
 
@@ -3461,39 +3413,40 @@ internal sealed partial class AnsiTerminalBuffer
         EmitInputSequence($"[?{_kittyKeyboardFlags}u");
     }
 
-    private bool GetPrivateModeEnabled(int mode)
+    /// <summary>
+    /// Whether a DEC private mode is on, or null for one this terminal does not know. The answer to
+    /// DECRQM and what XTSAVE keeps. 1048 is an action (save/restore the cursor), not a state.
+    /// </summary>
+    private bool? GetPrivateMode(int mode) => mode switch
     {
-        return mode switch
-        {
-            1 => _applicationCursorKeys,
-            3 => _columns == 132,
-            5 => _screenReverse,
-            6 => _originMode,
-            7 => _autoWrapEnabled,
-            12 => _cursorBlinkEnabled,
-            25 => _cursorVisible,
-            47 or 1047 => _primaryScreenBackup is not null && !_syntheticAlternateScreenActive,
-            66 => _applicationKeypad,
-            1000 => _mouseTrackingMode == TerminalMouseTrackingMode.Normal,
-            1002 => _mouseTrackingMode == TerminalMouseTrackingMode.ButtonEvent,
-            1003 => _mouseTrackingMode == TerminalMouseTrackingMode.AnyEvent,
-            1004 => _focusReportingEnabled,
-            1005 => _useUtf8MouseEncoding,
-            1006 => _useSgrMouseEncoding,
-            1007 => _alternateScrollEnabled,
-            1015 => _useUrxvtMouseEncoding,
-            1016 => _mousePixelMode,
-            1048 or 1049 => _primaryScreenBackup is not null && !_syntheticAlternateScreenActive,
-            2004 => _bracketedPasteEnabled,
-            2026 => _synchronizedUpdateActive,
-            69 => _leftRightMarginEnabled,
-            8 => _autoRepeatKeys,
-            45 => _reverseWraparound,
-            1034 => _eightBitInput,
-            1036 or 1039 => _altSendsEscape,
-            _ => false
-        };
-    }
+        1 => _applicationCursorKeys,
+        3 => _columns == 132,
+        5 => _screenReverse,
+        6 => _originMode,
+        7 => _autoWrapEnabled,
+        8 => _autoRepeatKeys,
+        9 => _mouseTrackingMode == TerminalMouseTrackingMode.X10,
+        12 => _cursorBlinkEnabled,
+        25 => _cursorVisible,
+        45 => _reverseWraparound,
+        47 or 1047 or 1049 => _primaryScreenBackup is not null && !_syntheticAlternateScreenActive,
+        66 => _applicationKeypad,
+        69 => _leftRightMarginEnabled,
+        1000 => _mouseTrackingMode == TerminalMouseTrackingMode.Normal,
+        1002 => _mouseTrackingMode == TerminalMouseTrackingMode.ButtonEvent,
+        1003 => _mouseTrackingMode == TerminalMouseTrackingMode.AnyEvent,
+        1004 => _focusReportingEnabled,
+        1005 => _useUtf8MouseEncoding,
+        1006 => _useSgrMouseEncoding,
+        1007 => _alternateScrollEnabled,
+        1015 => _useUrxvtMouseEncoding,
+        1016 => _mousePixelMode,
+        1034 => _eightBitInput,
+        1036 or 1039 => _altSendsEscape,
+        2004 => _bracketedPasteEnabled,
+        2026 => _synchronizedUpdateActive,
+        _ => null
+    };
 
     private void SavePrivateModes(int?[] parameters)
     {
@@ -3502,9 +3455,9 @@ internal sealed partial class AnsiTerminalBuffer
             // Modes 47/1047/1048/1049 involve alternate-screen transitions that carry buffer
             // contents and cursor state — they cannot be round-tripped through a simple bool,
             // so they are intentionally excluded from generic save/restore.
-            if (parameter.HasValue && parameter.Value is not (47 or 1047 or 1048 or 1049))
+            if (parameter is { } mode and not (47 or 1047 or 1048 or 1049) && GetPrivateMode(mode) is { } enabled)
             {
-                _savedPrivateModes[parameter.Value] = GetPrivateModeEnabled(parameter.Value);
+                _savedPrivateModes[mode] = enabled;
             }
         }
     }
@@ -3513,10 +3466,9 @@ internal sealed partial class AnsiTerminalBuffer
     {
         foreach (int? parameter in parameters)
         {
-            if (parameter.HasValue && parameter.Value is not (47 or 1047 or 1048 or 1049) &&
-                _savedPrivateModes.TryGetValue(parameter.Value, out bool saved))
+            if (parameter is { } mode && _savedPrivateModes.TryGetValue(mode, out bool saved))
             {
-                SetPrivateMode([parameter.Value], saved);
+                SetPrivateMode([mode], saved);
             }
         }
     }

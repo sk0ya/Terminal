@@ -2139,6 +2139,18 @@ public sealed class AnsiTerminalBufferTests
     }
 
     [Fact]
+    public void SaveRestorePrivateModesKeepsX10MouseTracking()
+    {
+        var buffer = new AnsiTerminalBuffer(20, 5);
+        buffer.Process("\u001b[?9h\u001b[?9s\u001b[?9l");
+        Assert.Equal(TerminalMouseTrackingMode.Off, buffer.MouseTrackingMode);
+
+        buffer.Process("\u001b[?9r");
+
+        Assert.Equal(TerminalMouseTrackingMode.X10, buffer.MouseTrackingMode);
+    }
+
+    [Fact]
     public void XtsaveAndXtrestoreRoundTripsPrivateModes()
     {
         var buffer = new AnsiTerminalBuffer(32, 10);
