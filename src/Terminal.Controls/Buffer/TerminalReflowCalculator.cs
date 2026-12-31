@@ -311,12 +311,12 @@ internal static class TerminalReflowCalculator
     /// </summary>
     /// <summary>折り返し直しで運ぶ桁数。続く行は右端まで（詰め物の桁は除く）、続かない行は最後の文字まで。</summary>
     internal static int ContinuedLength(TerminalLine line, bool continues) => continues
-        ? line.Cells.Length - (line.IsPaddedAtEnd && line.Cells.Length > 0 ? 1 : 0)
+        ? line.Columns - (line.IsPaddedAtEnd && line.Columns > 0 ? 1 : 0)
         : FindLastOccupiedColumn(line) + 1;
 
     internal static bool ContinuesOnNextRow(TerminalLine line)
     {
-        if (!line.IsWrapped || line.Cells.Length == 0 || line.IsWrapCertain)
+        if (!line.IsWrapped || line.Columns == 0 || line.IsWrapCertain)
         {
             return line.IsWrapped;
         }

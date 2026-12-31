@@ -36,13 +36,7 @@ internal sealed class TerminalScreenStore
 
             foreach (TerminalLine line in lines)
             {
-                foreach (TerminalCell cell in line.Cells)
-                {
-                    if (cell.HyperlinkNumber != 0)
-                    {
-                        numbers.Add(cell.HyperlinkNumber);
-                    }
-                }
+                line.CollectHyperlinkNumbers(numbers);
             }
         }
     }

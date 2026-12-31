@@ -10,8 +10,9 @@ internal static class TerminalLineSnapshotBuilder
 
     public static string ExtractPlainText(TerminalLine line)
     {
-        var builder = new StringBuilder(line.Cells.Length);
-        foreach (TerminalCell cell in line.Cells)
+        ReadOnlySpan<TerminalCell> cells = line.ReadCells();
+        var builder = new StringBuilder(cells.Length);
+        foreach (ref readonly TerminalCell cell in cells)
         {
             if (!cell.IsContinuation)
             {

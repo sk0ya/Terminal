@@ -20,6 +20,11 @@ public sealed class HeadlessTerminal
     // Set while the primary screen's rewrap is put off until the alternate screen is left.
     private List<(TerminalShellMark Mark, int Logical)>? _deferredReflowMarks;
     private long _deferredReflowRemovedBefore;
+    // How many new scrollback rows to let gather before packing them.
+    private const int PackEveryRows = 128;
+    private long _packedUpTo;
+    // A resize may have unpacked rows anywhere in the scrollback.
+    private bool _repackAll;
 
     public HeadlessTerminal(short columns, short rows, int scrollbackLimit = 10000)
     {
@@ -39,6 +44,8 @@ public sealed class HeadlessTerminal
     /// </summary>
     public event EventHandler<string>? ResponseGenerated;
 
+    internal IEnumerable<TerminalLine> AllLinesForTests => _buffer.AllLinesForTests;
+
     public int Columns => _buffer.Columns;
     public int Rows => _buffer.Rows;
     public string WindowTitle => _buffer.WindowTitle;
@@ -48,6 +55,28 @@ public sealed class HeadlessTerminal
     public void Process(string text)
     {
         _buffer.Process(text);
+        long appended = _buffer.RemovedHeadLineCount + _buffer.ScrollbackLineCount;
+        if (_repackAll)
+        {
+            PackScrollback();
+        }
+        else if (Math.Abs(appended - _packedUpTo) >= PackEveryRows)
+        {
+            _buffer.PackScrollback(onlyNew: true);
+            _packedUpTo = appended;
+        }
+    }
+
+    /// <summary>
+    /// Nobody draws from this side, so rows that scrolled off are kept packed: a full scrollback is
+    /// ten times smaller that way. Whatever touches a row's cells unpacks it, so the operations that
+    /// walk the scrollback pack it again when they are done.
+    /// </summary>
+    private void PackScrollback()
+    {
+        _repackAll = false;
+        _buffer.PackScrollback(onlyNew: false);
+        _packedUpTo = _buffer.RemovedHeadLineCount + _buffer.ScrollbackLineCount;
     }
 
     public void Resize(short columns, short rows)
@@ -57,6 +86,7 @@ public sealed class HeadlessTerminal
             return;
         }
 
+        _repackAll = true;
         SyncMarks();
         if (_marks.Count == 0 && _deferredReflowMarks is null)
         {
@@ -109,6 +139,7 @@ public sealed class HeadlessTerminal
     {
         CompleteHistoryReflow();
         SyncMarks();
+        PackScrollback();
         return _buffer.CreateVtSnapshot(_marks, CurrentDirectory, HistoryPath, _runningCommandLine);
     }
 
@@ -116,6 +147,7 @@ public sealed class HeadlessTerminal
     public string CreatePlainTextSnapshot()
     {
         CompleteHistoryReflow();
+        PackScrollback();
         return _buffer.CreatePlainTextSnapshot();
     }
 
@@ -168,6 +200,7 @@ public sealed class HeadlessTerminal
 
     private void OnAlternateScreenExited()
     {
+        _repackAll = true;
         if (_deferredReflowMarks is not { } logicalMarks)
         {
             return;

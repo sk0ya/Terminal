@@ -908,6 +908,26 @@ internal sealed partial class AnsiTerminalBuffer
         _scrollbackCombinedCacheDirty = true;
     }
 
+    /// <summary>
+    /// 履歴の行を縮めて持つ（<see cref="TerminalLine.Pack"/>）。<paramref name="onlyNew"/> なら末尾から見て、もう縮めてある行に
+    /// 当たったところで止める（出力で増えた分だけ）。描画する端末では使わない——見えている行を毎回戻すことになる。
+    /// </summary>
+    public void PackScrollback(bool onlyNew)
+    {
+        List<TerminalLine> scrollback = _scrollback;
+        for (int index = scrollback.Count - 1; index >= 0; index--)
+        {
+            if (!scrollback[index].IsPacked)
+            {
+                scrollback[index].Pack();
+            }
+            else if (onlyNew)
+            {
+                return;
+            }
+        }
+    }
+
     public string CreatePlainTextSnapshot()
     {
         var builder = new StringBuilder();

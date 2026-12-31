@@ -385,7 +385,7 @@ internal sealed partial class AnsiTerminalBuffer
 
         public void WriteLine(TerminalLine line, bool previousWrapped, bool isLast)
         {
-            TerminalCell[] cells = line.Cells;
+            ReadOnlySpan<TerminalCell> cells = line.ReadCells();
             int end = line.IsWrapped ? cells.Length - 1 : LastMeaningfulColumn(cells);
             if (end < 0 && previousWrapped)
             {
@@ -408,9 +408,12 @@ internal sealed partial class AnsiTerminalBuffer
 
             // 画像は行の文字の後、改行の前に置く：ここならカーソルは必ずこの行にいる（折り返す行の末尾でも、
             // 次の文字が来るまでは次の行へ移らない）。画像はカーソルを動かさないので、後の行に響かない。
-            foreach (TerminalImage image in line.Images)
+            if (line.HasImages)
             {
-                AppendReplayImage(Output, image);
+                foreach (TerminalImage image in line.Images)
+                {
+                    AppendReplayImage(Output, image);
+                }
             }
 
             if (isLast)
@@ -514,7 +517,7 @@ internal sealed partial class AnsiTerminalBuffer
             }
         }
 
-        private static int LastMeaningfulColumn(TerminalCell[] cells)
+        private static int LastMeaningfulColumn(ReadOnlySpan<TerminalCell> cells)
         {
             for (int column = cells.Length - 1; column >= 0; column--)
             {

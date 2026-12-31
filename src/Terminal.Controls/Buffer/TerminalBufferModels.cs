@@ -15,11 +15,63 @@ internal sealed class TerminalLine
 {
     public TerminalLine(int columns, TerminalStyle blankStyle)
     {
-        Cells = new TerminalCell[columns];
-        Array.Fill(Cells, TerminalCell.CreateBlank(blankStyle));
+        _cells = new TerminalCell[columns];
+        Array.Fill(_cells, TerminalCell.CreateBlank(blankStyle));
     }
 
-    public TerminalCell[] Cells { get; }
+    // どちらか一方だけを持つ：ふだんはマス、縮めた行（Pack）はバイト列。
+    private TerminalCell[]? _cells;
+    private byte[]? _packed;
+
+    /// <summary>この行のマス。縮めてあった行は元に戻す（書き換えてよい配列を返すので、戻したまま持つ）。
+    /// 読むだけなら <see cref="ReadCells"/>。</summary>
+    public TerminalCell[] Cells => _cells ?? Unpack();
+
+    /// <summary>桁数。縮めた行も元に戻さずに答える。</summary>
+    public int Columns => _cells?.Length ?? TerminalPackedCells.ColumnsOf(_packed!);
+
+    public bool IsPacked => _packed is not null;
+
+    /// <summary>読むためだけのマス。縮めた行は縮めたまま、使い捨ての写しを返す。</summary>
+    public ReadOnlySpan<TerminalCell> ReadCells() => _cells ?? TerminalPackedCells.Unpack(_packed!);
+
+    /// <summary>マスを縮めて持つ（<see cref="TerminalPackedCells"/>）。画面を離れて書き換わらなくなった行にだけ使う。</summary>
+    public void Pack()
+    {
+        if (_cells is null)
+        {
+            return;
+        }
+
+        _packed = TerminalPackedCells.Pack(_cells);
+        _cells = null;
+        ForgetScreenSnapshot();
+    }
+
+    public void CollectHyperlinkNumbers(HashSet<int> numbers)
+    {
+        if (_packed is not null)
+        {
+            TerminalPackedCells.CollectHyperlinkNumbers(_packed, numbers);
+            return;
+        }
+
+        foreach (ref readonly TerminalCell cell in _cells.AsSpan())
+        {
+            if (cell.HyperlinkNumber != 0)
+            {
+                numbers.Add(cell.HyperlinkNumber);
+            }
+        }
+    }
+
+    private TerminalCell[] Unpack()
+    {
+        _cells = TerminalPackedCells.Unpack(_packed!);
+        _packed = null;
+        return _cells;
+    }
+
     // ほとんどの行に画像は無いので、行ごとに空の一覧を持たない。
     public List<TerminalImage> Images => _images ??= [];
     public bool HasImages => _images is { Count: > 0 };
@@ -211,6 +263,23 @@ internal readonly record struct TerminalCell
 
     /// <summary>リンクの番号。0 はリンク無し。</summary>
     internal int HyperlinkNumber => _link;
+
+    /// <summary>書式の番号・幅・継続の印を詰めた値（<see cref="TerminalPackedCells"/> がそのまま書く）。</summary>
+    internal int Packed => _packed;
+
+    /// <summary>番号から直に作る（<see cref="TerminalPackedCells"/> が読み戻すとき）。</summary>
+    internal static TerminalCell FromNumbers(int text, int link, int packed) => new(text, link, packed);
+
+    private TerminalCell(int text, int link, int packed)
+    {
+        _text = text;
+        _link = link;
+        _packed = packed;
+    }
+
+    /// <summary>この全角の文字のすぐ右に置かれる続きのマス。</summary>
+    internal TerminalCell ContinuationOf() =>
+        new(TerminalCellText.EmptyId, _link, (_packed & ~WidthMask) | ContinuationBit);
 
     /// <summary>Null, empty or a single space (any style): nothing of its own to show.</summary>
     internal bool HasBlankText => TerminalCellText.IsBlank(_text);

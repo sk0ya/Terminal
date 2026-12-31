@@ -13,7 +13,7 @@ namespace Terminal.Buffer;
 internal static class TerminalCellText
 {
     private const int NullId = 0;
-    private const int EmptyId = 1;
+    internal const int EmptyId = 1;
     private const int SingleCharBase = 2;
     private const int ClusterBase = SingleCharBase + char.MaxValue + 1;
 
