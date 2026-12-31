@@ -19,18 +19,9 @@ public partial class TerminalTabView
     private const double DefaultTerminalFontSize = 14;
     private const double MinTerminalFontSize = 11;
     private const double MaxTerminalFontSize = 24;
+    private const int ScrollbackLimit = 10_000;
+    private const ModifierKeys ControlShift = ModifierKeys.Control | ModifierKeys.Shift;
 
-    private readonly TerminalLaunchCoordinator _launchState = new(
-        TerminalProfileCatalog.CreateProfiles());
-
-    // Maximum scrollback lines for terminal buffers created after the change
-    // (the buffer's own limit is readonly, so it applies from the next session).
-    private int _scrollbackLimit = TerminalAppSettings.DefaultScrollbackLimit;
-    private bool _suppressProfileSelectionChanged;
-    private bool _profilesLoaded;
-    private int _profilesVersion = TerminalProfileCatalog.Version;
-    private bool _suppressCommandTextChanged;
-    private bool _suppressWorkingDirectoryTextChanged;
     private TerminalColorTheme _colorTheme = TerminalColorTheme.Default;
 
     private readonly TerminalFindCoordinator _findState = new();
@@ -51,16 +42,6 @@ public partial class TerminalTabView
     public bool FontLigaturesEnabled => TerminalOutput.FontLigaturesEnabled;
 
     /// <summary>
-    /// Shows or hides the bottom status bar (session chips, status messages
-    /// such as non-zero exit codes, and the working directory summary).
-    /// </summary>
-    public bool IsStatusBarVisible
-    {
-        get => StatusBarBorder.Visibility == Visibility.Visible;
-        set => StatusBarBorder.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    /// <summary>
     /// Creates the session for each start instead of a local <see cref="ConPtySession"/>. Called on a
     /// background thread. Lets a host keep the pty in another process that outlives this view (and
     /// re-attach to it later); such a session typically begins its output with a replayed snapshot.
@@ -76,8 +57,8 @@ public partial class TerminalTabView
 
     public void SetFont(string? fontFamilyName, double fontSize)
     {
-        ApplyTerminalFontFamily(fontFamilyName, persist: false);
-        ApplyTerminalFontSize(fontSize, persist: false);
+        ApplyTerminalFontFamily(fontFamilyName);
+        ApplyTerminalFontSize(fontSize);
     }
 
     public void SetFontLigaturesEnabled(bool enabled)
@@ -85,225 +66,11 @@ public partial class TerminalTabView
         TerminalOutput.FontLigaturesEnabled = enabled;
     }
 
-    private void InitializeTerminalWorkbench()
-    {
-        TerminalProfileCatalog.ProfilesChanged += TerminalProfilesChanged;
-        Loaded += TerminalTabViewLoaded;
-        Unloaded += TerminalTabViewUnloaded;
-        WorkingDirectoryTextBox.Text = Environment.CurrentDirectory;
-        BuildProfileCatalog();
-        ApplySavedWorkbenchSettings();
-        ApplyTerminalFontSize(TerminalOutput.FontSize, persist: false);
-        UpdateFindMatchCount();
-        UpdateTerminalChrome();
-    }
-
-    private void BuildProfileCatalog()
-    {
-        _suppressProfileSelectionChanged = true;
-        try
-        {
-            ProfileComboBox.ItemsSource = _launchState.Profiles;
-            // Profile discovery replaces the catalog with new record instances.  Restore
-            // the corresponding instance explicitly; otherwise WPF can leave the picker
-            // unselected while the launch coordinator still points at a profile from the
-            // refreshed collection.
-            ProfileComboBox.SelectedItem = _launchState.SelectedProfile;
-        }
-        finally
-        {
-            _suppressProfileSelectionChanged = false;
-        }
-
-        UpdateProfileHint();
-    }
-
-    private void ApplySavedWorkbenchSettings()
-    {
-        TerminalAppSettings settings = TerminalAppSettings.Load();
-        _keyBindings.Update(settings.KeyBindings);
-        ApplyColorTheme(TerminalColorThemeCatalog.Resolve(settings));
-
-        string commandLine = string.IsNullOrWhiteSpace(settings.CommandLine)
-            ? TerminalProfileCatalog.BuildDefaultCommandLine()
-            : settings.CommandLine.Trim();
-        string workingDirectory = string.IsNullOrWhiteSpace(settings.WorkingDirectory)
-            ? Environment.CurrentDirectory
-            : settings.WorkingDirectory.Trim();
-
-        WorkingDirectoryTextBox.Text = workingDirectory;
-        ApplyTerminalFontFamily(settings.FontFamilyName, persist: false);
-        ApplyTerminalFontSize(settings.FontSize <= 0 ? DefaultTerminalFontSize : settings.FontSize, persist: false);
-        SetSelectedProfile(settings.SelectedProfileId, commandLine);
-        _terminalBuffer.AmbiguousWidthIsWide = settings.CjkAmbiguousWidthIsWide;
-        TerminalOutput.FontLigaturesEnabled = settings.EnableFontLigatures;
-        _scrollbackLimit = TerminalAppSettings.ClampScrollbackLimit(settings.ScrollbackLimit);
-        IsStatusBarVisible = settings.ShowStatusBar;
-    }
-
-    public TerminalAppSettings CreateSettingsSnapshot()
-    {
-        return new TerminalAppSettings
-        {
-            SelectedProfileId = _launchState.SelectedProfile.Id,
-            CommandLine = _launchState.GetEffectiveCommandLine(TerminalProfileCatalog.BuildDefaultCommandLine()),
-            WorkingDirectory = _launchState.GetEffectiveWorkingDirectory(Environment.CurrentDirectory),
-            FontFamilyName = _fontFamilyName,
-            FontSize = TerminalOutput.FontSize,
-            CjkAmbiguousWidthIsWide = _terminalBuffer.AmbiguousWidthIsWide,
-            EnableFontLigatures = TerminalOutput.FontLigaturesEnabled,
-            ScrollbackLimit = _scrollbackLimit
-        };
-    }
-
-    private void SetSelectedProfile(string? profileId, string commandLine)
-    {
-        _launchState.Apply(profileId, commandLine, WorkingDirectoryTextBox.Text, Environment.CurrentDirectory);
-
-        _suppressProfileSelectionChanged = true;
-        ProfileComboBox.SelectedItem = _launchState.SelectedProfile;
-        _suppressProfileSelectionChanged = false;
-
-        _suppressCommandTextChanged = true;
-        CommandTextBox.Text = _launchState.CommandLine;
-        _suppressCommandTextChanged = false;
-
-        UpdateProfileHint();
-    }
-
-    private TerminalProfileDefinition GetSelectedProfile()
-    {
-        return _launchState.SelectedProfile;
-    }
-
-    private void UpdateProfileHint()
-    {
-        ProfileHintText.Text = _launchState.ProfileHint;
-    }
-
-    private bool TryBuildLaunchRequest(out string commandLine, out string workingDirectory)
-    {
-        if (_launchState.TryBuildLaunchRequest(
-            CommandTextBox.Text,
-            WorkingDirectoryTextBox.Text,
-            TerminalProfileCatalog.BuildDefaultCommandLine(),
-            Environment.CurrentDirectory,
-            Environment.ExpandEnvironmentVariables,
-            Path.GetFullPath,
-            Directory.Exists,
-            out TerminalLaunchRequest? request,
-            out Exception? error))
-        {
-            commandLine = request!.CommandLine;
-            workingDirectory = request.WorkingDirectory;
-            WorkingDirectoryTextBox.Text = workingDirectory;
-            return true;
-        }
-
-        commandLine = string.Empty;
-        workingDirectory = string.Empty;
-        SetStatus($"Invalid working directory: {error!.Message}");
-        return false;
-    }
-
-    private void UpdateActiveLaunchState(string commandLine, string workingDirectory)
-    {
-        _launchState.Activate(commandLine, workingDirectory);
-        UpdateTerminalChrome();
-    }
-
-    private void ClearActiveLaunchState()
-    {
-        _launchState.ClearActive(Environment.CurrentDirectory);
-        UpdateTerminalChrome();
-    }
-
-    private void UpdateTerminalChrome()
-    {
-        SessionModeValueText.Text = _session is null
-            ? "Idle"
-            : _session.Capabilities.DisplayName;
-        ViewportValueText.Text = $"{_viewportState.Columns}x{_viewportState.Rows}";
-        ScrollbackValueText.Text = $"{_terminalBuffer.ScrollbackLineCount} sb / {_terminalBuffer.VisibleLineCount} vis";
-        FollowValueText.Text = _viewportState.FollowOutput ? "Follow" : "Pinned";
-        FontSizeValueText.Text = $"{TerminalOutput.FontSize:0}px";
-
-        string workingDirectory = _session is null
-            ? (string.IsNullOrWhiteSpace(WorkingDirectoryTextBox.Text) ? Environment.CurrentDirectory : WorkingDirectoryTextBox.Text.Trim())
-            : _launchState.ActiveWorkingDirectory;
-        WorkingDirectorySummaryText.Text = workingDirectory;
-    }
-
-    private void ProfileComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressProfileSelectionChanged)
-        {
-            return;
-        }
-
-        string commandLine = _launchState.SelectProfile(ProfileComboBox.SelectedItem as TerminalProfileDefinition);
-        _suppressCommandTextChanged = true;
-        CommandTextBox.Text = commandLine;
-        _suppressCommandTextChanged = false;
-
-        UpdateProfileHint();
-        UpdateTerminalChrome();
-        UpdateWindowTitle();
-    }
-
-    private void CommandTextBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_suppressCommandTextChanged)
-        {
-            return;
-        }
-
-        TerminalProfileDefinition matchedProfile = _launchState.UpdateCommandLine(CommandTextBox.Text);
-        _suppressProfileSelectionChanged = true;
-        ProfileComboBox.SelectedItem = matchedProfile;
-        _suppressProfileSelectionChanged = false;
-        UpdateProfileHint();
-        UpdateWindowTitle();
-    }
-
-    private void WorkingDirectoryTextBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_suppressWorkingDirectoryTextChanged)
-        {
-            return;
-        }
-
-        _launchState.UpdateWorkingDirectory(WorkingDirectoryTextBox.Text, Environment.CurrentDirectory);
-        UpdateTerminalChrome();
-    }
-
-    private void WorkingDirectoryHereButton_Click(object sender, RoutedEventArgs e)
-    {
-        WorkingDirectoryTextBox.Text = Environment.CurrentDirectory;
-        SetStatus("Working directory reset to the current process directory.");
-    }
-
-    private async void RestartButton_Click(object sender, RoutedEventArgs e)
-    {
-        _sessionOrchestrator.ResetRecoveryAttempts();
-        await StartTerminalAsync(focusTerminal: true);
-    }
-
-    private void SaveTranscriptButton_Click(object sender, RoutedEventArgs e)
-    {
-        SaveTranscript();
-    }
-
-    private void FindToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        ToggleFindPanel();
-    }
-
     private void FindTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            MapFindKey(GetEffectiveKey(e)),
-            MapFindKeyModifiers(Keyboard.Modifiers));
+            GetEffectiveKey(e),
+            Keyboard.Modifiers);
         switch (action.Kind)
         {
             case TerminalFindKeyActionKind.Close:
@@ -328,26 +95,6 @@ public partial class TerminalTabView
         }
     }
 
-    private static TerminalFindKey MapFindKey(Key key) => key switch
-    {
-        Key.Escape => TerminalFindKey.Escape,
-        Key.Enter => TerminalFindKey.Enter,
-        Key.F3 => TerminalFindKey.F3,
-        Key.C => TerminalFindKey.C,
-        Key.R => TerminalFindKey.R,
-        _ => TerminalFindKey.Other
-    };
-
-    private static TerminalFindKeyModifiers MapFindKeyModifiers(ModifierKeys modifiers)
-    {
-        TerminalFindKeyModifiers result = TerminalFindKeyModifiers.None;
-        if ((modifiers & ModifierKeys.Shift) != 0) result |= TerminalFindKeyModifiers.Shift;
-        if ((modifiers & ModifierKeys.Alt) != 0) result |= TerminalFindKeyModifiers.Alt;
-        if ((modifiers & ModifierKeys.Control) != 0) result |= TerminalFindKeyModifiers.Control;
-        if ((modifiers & ModifierKeys.Windows) != 0) result |= TerminalFindKeyModifiers.Windows;
-        return result;
-    }
-
     private void FindTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (FindPopup.IsOpen)
@@ -360,41 +107,6 @@ public partial class TerminalTabView
     {
         RefreshFind(reseek: true);
     }
-
-    private void ZoomOutButton_Click(object sender, RoutedEventArgs e)
-    {
-        ApplyTerminalFontSize(TerminalOutput.FontSize - 1);
-    }
-
-    private void ZoomResetButton_Click(object sender, RoutedEventArgs e)
-    {
-        ApplyTerminalFontSize(DefaultTerminalFontSize);
-    }
-
-    private void ZoomInButton_Click(object sender, RoutedEventArgs e)
-    {
-        ApplyTerminalFontSize(TerminalOutput.FontSize + 1);
-    }
-
-    private void LaunchInput_KeyDown(object sender, KeyEventArgs e)
-    {
-        TerminalLaunchInputAction action = TerminalLaunchCoordinator.ResolveInput(
-            () => MapLaunchInputKey(GetEffectiveKey(e)),
-            _session is not null,
-            _isSessionTransitionActive,
-            _isRecovering,
-            _isClosingWindow);
-        if (action != TerminalLaunchInputAction.Start)
-        {
-            return;
-        }
-
-        e.Handled = true;
-        StartButton_Click(StartButton, new RoutedEventArgs(Button.ClickEvent));
-    }
-
-    private static TerminalLaunchInputKey MapLaunchInputKey(Key key) =>
-        key == Key.Enter ? TerminalLaunchInputKey.Enter : TerminalLaunchInputKey.Other;
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -412,36 +124,7 @@ public partial class TerminalTabView
             return;
         }
 
-        TerminalWorkbenchShortcutAction shortcutAction = ResolveConfiguredWorkbenchShortcut(key, modifiers);
-        switch (shortcutAction)
-        {
-            case TerminalWorkbenchShortcutAction.SaveTranscript:
-                SaveTranscript();
-                break;
-            case TerminalWorkbenchShortcutAction.Restart:
-                RestartButton_Click(RestartButton, new RoutedEventArgs(Button.ClickEvent));
-                break;
-            case TerminalWorkbenchShortcutAction.IncreaseFontSize:
-                ApplyTerminalFontSize(TerminalOutput.FontSize + 1);
-                break;
-            case TerminalWorkbenchShortcutAction.DecreaseFontSize:
-                ApplyTerminalFontSize(TerminalOutput.FontSize - 1);
-                break;
-            case TerminalWorkbenchShortcutAction.ResetFontSize:
-                ApplyTerminalFontSize(DefaultTerminalFontSize);
-                break;
-            case TerminalWorkbenchShortcutAction.CopyCommandOutput:
-                CopyLastCommandOutput();
-                break;
-            case TerminalWorkbenchShortcutAction.QuickSelect:
-                EnterHintMode();
-                break;
-            case TerminalWorkbenchShortcutAction.CopyMode:
-                EnterCopyMode();
-                break;
-        }
-
-        if (shortcutAction != TerminalWorkbenchShortcutAction.None)
+        if (TryRunWorkbenchShortcut(key, modifiers))
         {
             e.Handled = true;
             return;
@@ -450,8 +133,8 @@ public partial class TerminalTabView
         // Only while the find panel has the keyboard: with the panel left open and focus back in
         // the terminal, Esc and F3 belong to the shell or the app (vim, PSReadLine).
         TerminalFindKeyAction findAction = TerminalFindCoordinator.ResolveWindowKey(
-            MapFindKey(key),
-            MapFindKeyModifiers(modifiers),
+            key,
+            modifiers,
             IsFindPanelFocused());
         switch (findAction.Kind)
         {
@@ -469,88 +152,50 @@ public partial class TerminalTabView
         }
     }
 
-    private void TerminalProfilesChanged(object? sender, EventArgs e)
-        => _ = Dispatcher.BeginInvoke(RefreshProfiles);
-
-    private void RefreshProfiles()
+    private bool TryRunWorkbenchShortcut(Key key, ModifierKeys modifiers)
     {
-        _profilesVersion = TerminalProfileCatalog.Version;
-        _launchState.ReplaceProfiles(TerminalProfileCatalog.CreateProfiles());
-        BuildProfileCatalog();
-    }
-
-    private void TerminalTabViewUnloaded(object sender, RoutedEventArgs e)
-    {
-        TerminalProfileCatalog.ProfilesChanged -= TerminalProfilesChanged;
-    }
-
-    private void TerminalTabViewLoaded(object sender, RoutedEventArgs e)
-    {
-        TerminalProfileCatalog.ProfilesChanged -= TerminalProfilesChanged;
-        TerminalProfileCatalog.ProfilesChanged += TerminalProfilesChanged;
-        // Hosts re-parent views (tab switches, splits, detached windows). Rescanning PATH for every
-        // shell on each of those loads put file-system probes on the UI thread once per open tab;
-        // only refresh the first time and when the catalog changed while this view was unloaded.
-        if (!_profilesLoaded || _profilesVersion != TerminalProfileCatalog.Version)
+        switch (key, modifiers)
         {
-            _profilesLoaded = true;
-            RefreshProfiles();
+            case (Key.S, ControlShift):
+                SaveTranscript();
+                return true;
+            case (Key.R, ControlShift):
+                _sessionOrchestrator.ResetRecoveryAttempts();
+                _ = StartTerminalAsync(focusTerminal: true);
+                return true;
+            case (Key.O, ControlShift):
+                CopyLastCommandOutput();
+                return true;
+            case (Key.Space, ControlShift):
+                EnterHintMode();
+                return true;
+            case (Key.X, ControlShift):
+                EnterCopyMode();
+                return true;
+            case (Key.OemPlus, ModifierKeys.Control):
+                ApplyTerminalFontSize(TerminalOutput.FontSize + 1);
+                return true;
+            case (Key.OemMinus, ModifierKeys.Control):
+                ApplyTerminalFontSize(TerminalOutput.FontSize - 1);
+                return true;
+            case (Key.D0, ModifierKeys.Control):
+                ApplyTerminalFontSize(DefaultTerminalFontSize);
+                return true;
+            default:
+                return false;
         }
     }
 
-    private TerminalWorkbenchShortcutAction ResolveConfiguredWorkbenchShortcut(Key key, ModifierKeys modifiers)
-    {
-        if (_keyBindings.Matches("SaveTranscript", key, modifiers)) return TerminalWorkbenchShortcutAction.SaveTranscript;
-        if (_keyBindings.Matches("Restart", key, modifiers)) return TerminalWorkbenchShortcutAction.Restart;
-        if (_keyBindings.Matches("IncreaseFontSize", key, modifiers)) return TerminalWorkbenchShortcutAction.IncreaseFontSize;
-        if (_keyBindings.Matches("DecreaseFontSize", key, modifiers)) return TerminalWorkbenchShortcutAction.DecreaseFontSize;
-        if (_keyBindings.Matches("ResetFontSize", key, modifiers)) return TerminalWorkbenchShortcutAction.ResetFontSize;
-        if (_keyBindings.Matches("CopyCommandOutput", key, modifiers)) return TerminalWorkbenchShortcutAction.CopyCommandOutput;
-        if (_keyBindings.Matches("QuickSelect", key, modifiers)) return TerminalWorkbenchShortcutAction.QuickSelect;
-        if (_keyBindings.Matches("CopyMode", key, modifiers)) return TerminalWorkbenchShortcutAction.CopyMode;
-        return TerminalWorkbenchShortcutAction.None;
-    }
-
-    private static TerminalWorkbenchShortcutKey MapWorkbenchShortcutKey(Key key) => key switch
-    {
-        Key.S => TerminalWorkbenchShortcutKey.S,
-        Key.R => TerminalWorkbenchShortcutKey.R,
-        Key.Add => TerminalWorkbenchShortcutKey.Add,
-        Key.OemPlus => TerminalWorkbenchShortcutKey.OemPlus,
-        Key.Subtract => TerminalWorkbenchShortcutKey.Subtract,
-        Key.OemMinus => TerminalWorkbenchShortcutKey.OemMinus,
-        Key.D0 => TerminalWorkbenchShortcutKey.D0,
-        Key.NumPad0 => TerminalWorkbenchShortcutKey.NumPad0,
-        _ => TerminalWorkbenchShortcutKey.Other
-    };
-
-    private static TerminalWorkbenchShortcutModifiers MapWorkbenchShortcutModifiers(ModifierKeys modifiers)
-    {
-        TerminalWorkbenchShortcutModifiers result = TerminalWorkbenchShortcutModifiers.None;
-        if ((modifiers & ModifierKeys.Shift) != 0)
-        {
-            result |= TerminalWorkbenchShortcutModifiers.Shift;
-        }
-        if ((modifiers & ModifierKeys.Control) != 0)
-        {
-            result |= TerminalWorkbenchShortcutModifiers.Control;
-        }
-        if ((modifiers & ModifierKeys.Alt) != 0) result |= TerminalWorkbenchShortcutModifiers.Alt;
-        if ((modifiers & ModifierKeys.Windows) != 0) result |= TerminalWorkbenchShortcutModifiers.Windows;
-        return result;
-    }
-
-    private void ApplyTerminalFontSize(double fontSize, bool persist = true)
+    private void ApplyTerminalFontSize(double fontSize)
     {
         double clamped = Math.Round(Math.Clamp(fontSize, MinTerminalFontSize, MaxTerminalFontSize));
         TerminalOutput.FontSize = clamped;
         TerminalInputProxy.FontSize = clamped;
-        UpdateTerminalChrome();
         RequestDocumentRender(immediate: true);
         QueueTerminalViewportSizeUpdate();
     }
 
-    private void ApplyTerminalFontFamily(string? fontFamilyName, bool persist = true)
+    private void ApplyTerminalFontFamily(string? fontFamilyName)
     {
         string normalized = TerminalFontCatalog.NormalizeFontFamilyName(fontFamilyName);
         if (!string.Equals(_fontFamilyName, normalized, StringComparison.Ordinal))
@@ -561,7 +206,6 @@ public partial class TerminalTabView
             TerminalInputProxy.FontFamily = fontFamily;
         }
 
-        UpdateTerminalChrome();
         RequestDocumentRender(immediate: true);
         QueueTerminalViewportSizeUpdate();
     }
@@ -625,43 +269,6 @@ public partial class TerminalTabView
 
     private static Color WithAlpha(Color color, byte alpha)
         => Color.FromArgb(alpha, color.R, color.G, color.B);
-
-    public void ApplySettings(TerminalAppSettings settings, bool applyLaunchSettings = true)
-    {
-        _keyBindings.Update(settings.KeyBindings);
-        ApplyColorTheme(TerminalColorThemeCatalog.Resolve(settings));
-        ApplyTerminalFontFamily(settings.FontFamilyName, persist: false);
-        ApplyTerminalFontSize(settings.FontSize <= 0 ? DefaultTerminalFontSize : settings.FontSize, persist: false);
-        if (applyLaunchSettings)
-        {
-            string commandLine = string.IsNullOrWhiteSpace(settings.CommandLine)
-                ? TerminalProfileCatalog.BuildDefaultCommandLine()
-                : settings.CommandLine.Trim();
-            string workingDirectory = string.IsNullOrWhiteSpace(settings.WorkingDirectory)
-                ? Environment.CurrentDirectory
-                : settings.WorkingDirectory.Trim();
-
-            WorkingDirectoryTextBox.Text = workingDirectory;
-            SetSelectedProfile(settings.SelectedProfileId, commandLine);
-        }
-        _terminalBuffer.AmbiguousWidthIsWide = settings.CjkAmbiguousWidthIsWide;
-        TerminalOutput.FontLigaturesEnabled = settings.EnableFontLigatures;
-        _scrollbackLimit = TerminalAppSettings.ClampScrollbackLimit(settings.ScrollbackLimit);
-        IsStatusBarVisible = settings.ShowStatusBar;
-        UpdateWindowTitle();
-    }
-
-    private void ToggleFindPanel()
-    {
-        if (FindPopup.IsOpen)
-        {
-            CloseFindPanel();
-        }
-        else
-        {
-            OpenFindPanel();
-        }
-    }
 
     /// <summary>Whether the find panel is open and has keyboard focus (its content lives in the popup's own tree).</summary>
     internal bool IsFindPanelFocused() =>
@@ -884,11 +491,10 @@ public partial class TerminalTabView
     {
         // The shell reports its exact HistorySavePath via OSC 633;P when shell
         // integration is active; that is authoritative (handles custom paths).
-        string commandLine = _launchState.GetActiveCommandLineOr(_initialCommandLine);
         // Otherwise only guess for PowerShell shells, probing the known defaults.
         return TerminalHistorySeedResolver.ResolvePath(
             _shellHistoryPath,
-            commandLine,
+            CommandLine,
             File.Exists,
             PSReadLineHistory.FindDefaultHistoryPath);
     }
@@ -994,8 +600,8 @@ public partial class TerminalTabView
     private void HistorySearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         TerminalHistoryKeyAction action = TerminalHistoryCoordinator.ResolveKey(
-            MapHistoryKey(e.Key),
-            MapHistoryKeyModifiers(Keyboard.Modifiers));
+            e.Key,
+            Keyboard.Modifiers);
         switch (action.Kind)
         {
             case TerminalHistoryKeyActionKind.Close:
@@ -1013,28 +619,6 @@ public partial class TerminalTabView
         {
             e.Handled = true;
         }
-    }
-
-    private static TerminalHistoryKey MapHistoryKey(Key key) => key switch
-    {
-        Key.Escape => TerminalHistoryKey.Escape,
-        Key.Enter => TerminalHistoryKey.Enter,
-        Key.Up => TerminalHistoryKey.Up,
-        Key.Down => TerminalHistoryKey.Down,
-        Key.N => TerminalHistoryKey.N,
-        Key.P => TerminalHistoryKey.P,
-        Key.R => TerminalHistoryKey.R,
-        _ => TerminalHistoryKey.Other
-    };
-
-    private static TerminalHistoryKeyModifiers MapHistoryKeyModifiers(ModifierKeys modifiers)
-    {
-        TerminalHistoryKeyModifiers result = TerminalHistoryKeyModifiers.None;
-        if ((modifiers & ModifierKeys.Control) != 0) result |= TerminalHistoryKeyModifiers.Control;
-        if ((modifiers & ModifierKeys.Shift) != 0) result |= TerminalHistoryKeyModifiers.Shift;
-        if ((modifiers & ModifierKeys.Alt) != 0) result |= TerminalHistoryKeyModifiers.Alt;
-        if ((modifiers & ModifierKeys.Windows) != 0) result |= TerminalHistoryKeyModifiers.Windows;
-        return result;
     }
 
     private void MoveHistorySelection(int delta)
@@ -1075,10 +659,8 @@ public partial class TerminalTabView
         var dialog = new SaveFileDialog
         {
             Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*",
-            FileName = _launchState.BuildTranscriptFileName(
-                _terminalBuffer.WindowTitle,
-                () => GetSelectedProfile().DisplayName,
-                () => DateTime.Now)
+            FileName = TerminalTabTitleResolver.BuildTranscriptFileName(
+                _terminalBuffer.WindowTitle, CommandLine, DateTime.Now)
         };
 
         if (dialog.ShowDialog() != true)
@@ -1087,6 +669,5 @@ public partial class TerminalTabView
         }
 
         File.WriteAllText(dialog.FileName, transcript, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        SetStatus($"Saved transcript: {dialog.FileName}");
     }
 }

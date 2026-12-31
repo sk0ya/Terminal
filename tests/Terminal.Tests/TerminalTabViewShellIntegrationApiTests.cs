@@ -8,21 +8,6 @@ namespace Terminal.Tests;
 public sealed class TerminalTabViewShellIntegrationApiTests
 {
     [Fact]
-    public void IsStatusBarVisibleRoundTrips()
-    {
-        StaTestRunner.Run(() =>
-        {
-            var view = new TerminalTabView("cmd.exe", Environment.CurrentDirectory);
-
-            view.IsStatusBarVisible = true;
-            Assert.True(view.IsStatusBarVisible);
-
-            view.IsStatusBarVisible = false;
-            Assert.False(view.IsStatusBarVisible);
-        });
-    }
-
-    [Fact]
     public void AutoFocusOnStartDefaultsTrueAndRoundTrips()
     {
         StaTestRunner.Run(() =>

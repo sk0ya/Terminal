@@ -1,9 +1,17 @@
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Terminal.Sessions;
 
 internal static class TerminalCommandLine
 {
+    /// <summary>コマンド行の指定が無いときに起動するシェル。</summary>
+    internal static string BuildDefault()
+    {
+        string? comSpec = Environment.GetEnvironmentVariable("ComSpec");
+        return File.Exists(comSpec) ? $"\"{comSpec}\" /K" : "cmd.exe /K";
+    }
+
     internal static (string FileName, string[] Arguments) SplitCommandLine(string commandLine)
     {
         string text = commandLine.Trim();

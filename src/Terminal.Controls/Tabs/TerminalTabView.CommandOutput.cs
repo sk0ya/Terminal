@@ -24,7 +24,6 @@ public partial class TerminalTabView
     {
         if (_capturedOutputs.Count == 0)
         {
-            SetStatus("No command output to copy.");
             return false;
         }
 
@@ -44,7 +43,6 @@ public partial class TerminalTabView
     {
         if (TerminalCommandOutputCoordinator.Extract(_terminalBuffer, range) is not { } output)
         {
-            SetStatus("That command's output is no longer in the buffer.");
             return false;
         }
 
@@ -52,21 +50,12 @@ public partial class TerminalTabView
         {
             Clipboard.SetText(output.Output);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Clipboard update failed: {ex.Message}");
             return false;
         }
 
-        SetStatus(DescribeCopiedOutput(output.CommandLine, output.Output));
         return true;
-    }
-
-    internal static string DescribeCopiedOutput(string? commandLine, string output)
-    {
-        int lineCount = output.Length == 0 ? 0 : output.Split(Environment.NewLine).Length;
-        string what = string.IsNullOrWhiteSpace(commandLine) ? "command output" : $"output of '{commandLine}'";
-        return $"Copied {what} ({lineCount} line{(lineCount == 1 ? "" : "s")}).";
     }
 
     private CommandOutputRange? FindCapturedOutputAtPoint(Point point) =>

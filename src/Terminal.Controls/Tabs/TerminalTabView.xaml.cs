@@ -42,7 +42,6 @@ public partial class TerminalTabView : UserControl
 
     private readonly TerminalSessionOrchestrator _sessionOrchestrator = new();
     private readonly TerminalKeyboardCoordinator _keyboardState = new();
-    private readonly TerminalKeyBindings _keyBindings = new();
     private readonly TerminalMouseCoordinator _mouseState = new();
     private (string Family, double Size, double CellWidth) _inputProxyFontKey;
     private readonly TerminalClipboardCoordinator _clipboardState = new();
@@ -62,8 +61,6 @@ public partial class TerminalTabView : UserControl
     private System.Windows.Controls.Primitives.Popup? _toastPopup;
     private readonly TerminalOutputBatchCoordinator _outputBatch = new();
     private readonly TerminalRenderCoordinator _renderCoordinator = new();
-    private bool _isRecovering => _sessionOrchestrator.IsRecovering;
-    private bool _isSessionTransitionActive => _sessionOrchestrator.IsTransitionActive;
     private bool _isClosingWindow => _sessionOrchestrator.IsClosing;
     private bool _isRenderingTerminal => _renderCoordinator.IsRendering;
     private readonly TerminalViewportCoordinator _viewportState = new(AutoFollowThreshold);
@@ -71,8 +68,6 @@ public partial class TerminalTabView : UserControl
     private readonly TerminalImeInputCoordinator _imeInput = new();
     private bool _overlayUpdateQueued;
     private bool _terminalViewportSizeUpdateQueued;
-    private readonly string _initialCommandLine;
-    private readonly string _initialWorkingDirectory;
     private bool _hasStartedInitialSession;
     private readonly TerminalCommandNavigationCoordinator _commandNavigation = new();
     private bool _isShellCommandExecuting;
@@ -172,6 +167,12 @@ public partial class TerminalTabView : UserControl
     /// <summary>Whether the terminal currently has a non-empty selection.</summary>
     public bool HasSelection => TerminalOutput.HasSelection;
 
+    /// <summary>この画面が起動するコマンド行。作った後は変わらない。</summary>
+    public string CommandLine { get; }
+
+    /// <summary>シェルの作業フォルダー。シェルが場所の変化を知らせる（OSC 7 など）と追従し、作り直しはここから始まる。</summary>
+    public string WorkingDirectory { get; private set; }
+
     public string HeaderTitle { get; private set; } = "Terminal";
 
     /// <summary>
@@ -207,11 +208,17 @@ public partial class TerminalTabView : UserControl
 
     public TerminalTabView(string? commandLine = null, string? workingDirectory = null)
     {
+        CommandLine = string.IsNullOrWhiteSpace(commandLine)
+            ? TerminalCommandLine.BuildDefault()
+            : commandLine.Trim();
+        WorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory)
+            ? Environment.CurrentDirectory
+            : workingDirectory.Trim();
         _agentCommandOrchestrator = new(
             _agentCommands,
             new TerminalAgentCommandHost(
                 () => _session is not null,
-                () => _launchState.ActiveCommandLine,
+                () => CommandLine,
                 () => _terminalBuffer.ScrollbackLineCount + _terminalBuffer.CursorRow,
                 SendTerminalInput,
                 SendInterrupt,
@@ -219,20 +226,12 @@ public partial class TerminalTabView : UserControl
                 action => _ = Dispatcher.BeginInvoke(action)),
             new TerminalAgentTimeoutScheduler(),
             AgentCommandTimeout);
-        _initialCommandLine = string.IsNullOrWhiteSpace(commandLine)
-            ? TerminalProfileCatalog.BuildDefaultCommandLine()
-            : commandLine.Trim();
-        _initialWorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory)
-            ? Environment.CurrentDirectory
-            : workingDirectory.Trim();
 
         InitializeComponent();
         _builtinContextMenuItemCount = TerminalOutput.ContextMenu?.Items.Count ?? 0;
         InputMethod.SetIsInputMethodEnabled(TerminalOutput, false);
         InputMethod.SetIsInputMethodSuspended(TerminalOutput, true);
-        InitializeTerminalWorkbench();
-        CommandTextBox.Text = _initialCommandLine;
-        WorkingDirectoryTextBox.Text = _initialWorkingDirectory;
+        ApplyColorTheme(TerminalColorTheme.Default);
         UpdateWindowTitle();
 
         _sessionWatchdog.Interval = TimeSpan.FromSeconds(1);
@@ -284,7 +283,6 @@ public partial class TerminalTabView : UserControl
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         UpdateInputProxyPosition();
-        UpdateTerminalChrome();
         RequestDocumentRender();
         if (_hasStartedInitialSession)
         {
@@ -322,31 +320,15 @@ public partial class TerminalTabView : UserControl
         _toastPopup = null;
         ReleaseTerminalMouseCapture(force: true);
         ResetInputProxyText();
-        UpdateUiState(_session is not null);
         try
         {
-            await StopTerminalAsync(reportStopped: false, forceTerminate: true).WaitAsync(CloseShutdownTimeout);
+            await _sessionOrchestrator
+                .StopAsync(expectedSession: null, forceTerminate: true, UnwireSessionEvents, ResetViewForSessionStop)
+                .WaitAsync(CloseShutdownTimeout);
         }
         catch (TimeoutException)
         {
         }
-    }
-
-    private async void StartButton_Click(object sender, RoutedEventArgs e)
-    {
-        _sessionOrchestrator.ResetRecoveryAttempts();
-        await StartTerminalAsync(focusTerminal: true);
-    }
-
-    private async void StopButton_Click(object sender, RoutedEventArgs e)
-    {
-        _sessionOrchestrator.ResetRecoveryAttempts();
-        await StopTerminalAsync(reportStopped: true);
-    }
-
-    private async void RecoverButton_Click(object sender, RoutedEventArgs e)
-    {
-        await RecoverSessionAsync();
     }
 
     private void TerminalOutput_HyperlinkActivated(object? sender, TerminalHyperlinkActivatedEventArgs e) => OpenHyperlink(e);
@@ -369,28 +351,10 @@ public partial class TerminalTabView : UserControl
             });
             return true;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Failed to open link: {ex.Message}");
             return false;
         }
-    }
-
-    private void PasteButton_Click(object sender, RoutedEventArgs e)
-    {
-        PasteFromClipboard();
-    }
-
-    private void InterruptButton_Click(object sender, RoutedEventArgs e)
-    {
-        SendInterrupt();
-    }
-
-    private void ClearButton_Click(object sender, RoutedEventArgs e)
-    {
-        _terminalBuffer.ClearScrollback();
-        RequestDocumentRender();
-        SetStatus("Cleared local scrollback.");
     }
 
     private void TerminalOutput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -795,10 +759,10 @@ public partial class TerminalTabView : UserControl
             : null;
         return new(
             source,
-            MapKeyboardKey(key),
-            MapKeyboardKey(e.Key),
-            MapKeyboardModifiers(Keyboard.Modifiers),
-            MapKeyboardModifiers(terminalModifiers),
+            key,
+            e.Key,
+            Keyboard.Modifiers,
+            terminalModifiers,
             _session is not null,
             HasPendingProxyText(),
             IsImeInputInProgress(e),
@@ -807,8 +771,6 @@ public partial class TerminalTabView : UserControl
             controlSequence,
             enterSequence,
             specialSequence,
-            ResolveConfiguredTerminalShortcut(key, Keyboard.Modifiers),
-            UseConfiguredShortcuts: true,
             CtrlVPastesClipboardText: e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control &&
                 ShouldCtrlVPasteClipboardText());
     }
@@ -826,17 +788,6 @@ public partial class TerminalTabView : UserControl
             // Another process holds the clipboard open; fall back to sending ^V.
             return false;
         }
-    }
-
-    private TerminalKeyboardActionKind? ResolveConfiguredTerminalShortcut(Key key, ModifierKeys modifiers)
-    {
-        if (_keyBindings.Matches("Copy", key, modifiers)) return TerminalKeyboardActionKind.Copy;
-        if (_keyBindings.Matches("Paste", key, modifiers)) return TerminalKeyboardActionKind.Paste;
-        if (_keyBindings.Matches("Find", key, modifiers)) return TerminalKeyboardActionKind.OpenFind;
-        if (_keyBindings.Matches("History", key, modifiers)) return TerminalKeyboardActionKind.OpenHistory;
-        if (_keyBindings.Matches("PreviousCommand", key, modifiers)) return TerminalKeyboardActionKind.ScrollPreviousCommand;
-        if (_keyBindings.Matches("NextCommand", key, modifiers)) return TerminalKeyboardActionKind.ScrollNextCommand;
-        return null;
     }
 
     private bool ExecuteKeyboardAction(TerminalKeyboardAction action, KeyEventArgs e)
@@ -884,33 +835,6 @@ public partial class TerminalTabView : UserControl
         action();
         return handled;
     }
-
-    private static TerminalKeyboardModifiers MapKeyboardModifiers(ModifierKeys modifiers)
-    {
-        TerminalKeyboardModifiers result = TerminalKeyboardModifiers.None;
-        if ((modifiers & ModifierKeys.Shift) != 0) result |= TerminalKeyboardModifiers.Shift;
-        if ((modifiers & ModifierKeys.Control) != 0) result |= TerminalKeyboardModifiers.Control;
-        if ((modifiers & ModifierKeys.Alt) != 0) result |= TerminalKeyboardModifiers.Alt;
-        if ((modifiers & ModifierKeys.Windows) != 0) result |= TerminalKeyboardModifiers.Windows;
-        return result;
-    }
-
-    private static TerminalKeyboardKey MapKeyboardKey(Key key) => key switch
-    {
-        Key.Enter => TerminalKeyboardKey.Enter, Key.C => TerminalKeyboardKey.C,
-        Key.V => TerminalKeyboardKey.V, Key.R => TerminalKeyboardKey.R, Key.F => TerminalKeyboardKey.F,
-        Key.Insert => TerminalKeyboardKey.Insert, Key.Up => TerminalKeyboardKey.Up,
-        Key.Down => TerminalKeyboardKey.Down, Key.Left => TerminalKeyboardKey.Left,
-        Key.Right => TerminalKeyboardKey.Right, Key.NumPad0 => TerminalKeyboardKey.NumPad0,
-        Key.NumPad1 => TerminalKeyboardKey.NumPad1, Key.NumPad2 => TerminalKeyboardKey.NumPad2,
-        Key.NumPad3 => TerminalKeyboardKey.NumPad3, Key.NumPad4 => TerminalKeyboardKey.NumPad4,
-        Key.NumPad5 => TerminalKeyboardKey.NumPad5, Key.NumPad6 => TerminalKeyboardKey.NumPad6,
-        Key.NumPad7 => TerminalKeyboardKey.NumPad7, Key.NumPad8 => TerminalKeyboardKey.NumPad8,
-        Key.NumPad9 => TerminalKeyboardKey.NumPad9, Key.Multiply => TerminalKeyboardKey.Multiply,
-        Key.Add => TerminalKeyboardKey.Add, Key.Separator => TerminalKeyboardKey.Separator,
-        Key.Subtract => TerminalKeyboardKey.Subtract, Key.Decimal => TerminalKeyboardKey.Decimal,
-        Key.Divide => TerminalKeyboardKey.Divide, _ => TerminalKeyboardKey.Other
-    };
 
     private bool IsImeInputInProgress(KeyEventArgs e)
     {
@@ -976,10 +900,6 @@ public partial class TerminalTabView : UserControl
 
         bool hasSession = _session is not null;
         SyncSessionSize();
-        if (!viewChanged || hasSession)
-        {
-            UpdateTerminalChrome();
-        }
     }
 
     private void CompleteHistoryReflow()
@@ -1017,144 +937,63 @@ public partial class TerminalTabView : UserControl
         {
             session.Resize(columns, rows);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Resize failed: {ex.Message}");
+            // The session is going away; the next start takes the current size.
         }
     }
 
     private async Task StartTerminalAsync(bool focusTerminal = false)
     {
-        if (!TryBuildLaunchRequest(out string commandLine, out string workingDirectory))
+        if (!TryResolveWorkingDirectory(out string workingDirectory))
         {
             return;
         }
 
+        WorkingDirectory = workingDirectory;
         try
         {
-            UpdateUiState(_session is not null);
             TerminalSessionStartResult result = await _sessionOrchestrator.StartAsync(
                 () =>
                 {
                     _viewportState.SetSessionSize(_viewportState.Columns, _viewportState.Rows);
-                    return CreateSessionAsync(commandLine, _viewportState.Columns, _viewportState.Rows, workingDirectory);
+                    return CreateSessionAsync(CommandLine, _viewportState.Columns, _viewportState.Rows, workingDirectory);
                 },
                 WireSessionEvents,
                 UnwireSessionEvents,
                 ResetViewForSessionStart);
-            if (result.PreviousCleanupError is not null)
-            {
-                SetStatus($"Previous session cleanup failed: {FormatExceptionMessage(result.PreviousCleanupError)}");
-            }
-
             if (!result.Started)
             {
-                if (result.Error is null)
-                {
-                    return;
-                }
-
-                ClearActiveLaunchState();
-                UpdateUiState(isRunning: false);
                 UpdateWindowTitle();
-                string hint = ConPtyStartupDiagnostics.BuildDiagnosticHint(result.Error, commandLine);
-                string message = $"Failed to start terminal: {FormatExceptionMessage(result.Error)}";
-                if (result.CleanupError is not null)
-                {
-                    message = $"{message} Cleanup: {FormatExceptionMessage(result.CleanupError)}";
-                }
-                else if (!string.IsNullOrEmpty(hint))
-                {
-                    message = $"{message} — {hint}";
-                }
-
-                SetStatus(message);
                 return;
             }
 
             // The view may have been resized while the session was being created.
             SyncSessionSize();
             _cursorBlinkVisible = true;
-            UpdateUiState(isRunning: true);
-            UpdateActiveLaunchState(commandLine, workingDirectory);
             ApplyConsoleOwnerWindow();
             if (focusTerminal)
             {
                 FocusTerminalInput();
             }
-            SetStatus(BuildSessionStartedMessage(commandLine));
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            HandleStartFailureBestEffort(ex, commandLine);
-        }
-        finally
-        {
-            TryUiAction(() => UpdateUiState(_session is not null));
+            // Callers are async void handlers: a failed start leaves an empty terminal, not a crashed host.
         }
     }
 
-    private void HandleStartFailureBestEffort(Exception error, string commandLine)
-    {
-        TryUiAction(ClearActiveLaunchState);
-        TryUiAction(() => UpdateUiState(isRunning: false));
-        TryUiAction(UpdateWindowTitle);
-        TryUiAction(() =>
-        {
-            string hint = ConPtyStartupDiagnostics.BuildDiagnosticHint(error, commandLine);
-            string message = $"Failed to start terminal: {FormatExceptionMessage(error)}";
-            SetStatus(string.IsNullOrEmpty(hint) ? message : $"{message} — {hint}");
-        });
-    }
-
-    private static void TryUiAction(Action action)
+    private bool TryResolveWorkingDirectory(out string workingDirectory)
     {
         try
         {
-            action();
+            workingDirectory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(WorkingDirectory));
+            return Directory.Exists(workingDirectory);
         }
-        catch
+        catch (Exception)
         {
-            // UI cleanup/status reporting is best effort during an existing failure.
-        }
-    }
-
-    private async Task StopTerminalAsync(
-        bool reportStopped,
-        string? statusOverride = null,
-        ITerminalSession? expectedSession = null,
-        bool forceTerminate = false)
-    {
-        UpdateUiState(_session is not null);
-        TerminalSessionStopResult result = await _sessionOrchestrator.StopAsync(
-            expectedSession,
-            forceTerminate,
-            UnwireSessionEvents,
-            ResetViewForSessionStop);
-        try
-        {
-            if (!result.Applied)
-            {
-                return;
-            }
-
-            if (result.Error is not null)
-            {
-                statusOverride = $"Failed to stop terminal: {FormatExceptionMessage(result.Error)}";
-            }
-
-            if (statusOverride is not null)
-            {
-                SetStatus(statusOverride);
-            }
-            else if (reportStopped)
-            {
-                SetStatus("Stopped.");
-            }
-        }
-        finally
-        {
-            UpdateUiState(_session is not null);
+            workingDirectory = string.Empty;
+            return false;
         }
     }
 
@@ -1179,18 +1018,16 @@ public partial class TerminalTabView : UserControl
         ResetInputProxyText();
         var (columns, rows) = CalculateTerminalSize();
         _viewportState.UpdateSize(columns, rows);
-        ReplaceTerminalBuffer(new AnsiTerminalBuffer(columns, rows, _scrollbackLimit));
+        ReplaceTerminalBuffer(new AnsiTerminalBuffer(columns, rows, ScrollbackLimit));
         _cursorBlinkVisible = true;
         _outputBatch.SetPrioritizeNextRender(true);
         UpdateOverlayState();
-        UpdateUiState(isRunning: false);
         UpdateWindowTitle();
         RenderTerminal();
     }
 
     private void ResetViewForSessionStop()
     {
-        ClearActiveLaunchState();
         ClearPendingOutput();
         StopSynchronizedUpdateWatchdog();
         ForceEndTransientModesAndRender();
@@ -1198,39 +1035,22 @@ public partial class TerminalTabView : UserControl
         ResetInputProxyText();
         _outputBatch.SetPrioritizeNextRender(false);
         UpdateOverlayState();
-        UpdateUiState(isRunning: false);
         UpdateWindowTitle();
     }
 
     private async Task<ITerminalSession> CreateSessionAsync(string commandLine, short columns, short rows, string workingDirectory)
     {
         Func<TerminalSessionRequest, ITerminalSession>? sessionFactory = SessionFactory;
-        int scrollbackLimit = _scrollbackLimit;
         return await Task.Run(() =>
         {
-            TerminalAppSettings settings = TerminalAppSettings.Load();
             string launchCommandLine = ShellIntegration.PrepareLaunch(commandLine);
             IReadOnlyDictionary<string, string?> environment = CreateTerminalEnvironmentVariables();
             ITerminalSession inner = sessionFactory is null
                 ? new ConPtySession(columns, rows, launchCommandLine, workingDirectory, environment)
                 : sessionFactory(new TerminalSessionRequest(
-                    commandLine, launchCommandLine, workingDirectory, columns, rows, environment, scrollbackLimit));
+                    commandLine, launchCommandLine, workingDirectory, columns, rows, environment, ScrollbackLimit));
             // Innermost, so a capture records exactly what the pty produced and consumed.
-            inner = RawSessionCapture.WrapIfEnabled(inner, launchCommandLine);
-            if (!settings.EnableSessionLogging)
-            {
-                return inner;
-            }
-
-            try
-            {
-                ISessionLogger logger = SessionLogWriter.Create(commandLine, workingDirectory, settings.SessionLogDirectory);
-                return (ITerminalSession)new LoggingTerminalSession(inner, logger, commandLine, workingDirectory, columns, rows);
-            }
-            catch
-            {
-                return inner;
-            }
+            return RawSessionCapture.WrapIfEnabled(inner, launchCommandLine);
         });
     }
 
@@ -1271,38 +1091,21 @@ public partial class TerminalTabView : UserControl
 
         _ = Dispatcher.InvokeAsync(() =>
         {
-            _ = HandleProcessExitedAsync(session, exitCode);
+            _ = HandleProcessExitedAsync(session);
         }, DispatcherPriority.Normal);
     }
 
-    private async Task HandleProcessExitedAsync(ITerminalSession session, int exitCode)
+    private Task HandleProcessExitedAsync(ITerminalSession session)
     {
         // プロセスが終わった：申告の working／blocked／idle は落とす（OSC 7501 の寿命の規則。done／error は残す）。
         _terminalBuffer.DropTransientProgramStatus();
-        try
-        {
-            TerminalSessionStopResult result = await _sessionOrchestrator.HandleExitAsync(
-                session,
-                ExitOutputDrainPasses,
-                ExitOutputDrainInterval,
-                force => FlushPendingOutput(forceEndTransientModes: force),
-                UnwireSessionEvents,
-                ResetViewForSessionStop);
-            if (result.Error is not null)
-            {
-                SetStatus(result.ErrorKind == TerminalSessionStopErrorKind.Dispose
-                    ? $"Failed to stop terminal: {FormatExceptionMessage(result.Error)}"
-                    : $"Exit handling failed: {FormatExceptionMessage(result.Error)}");
-            }
-            else if (result.Applied)
-            {
-                SetStatus($"Process exited with code {exitCode}.");
-            }
-        }
-        catch (Exception ex)
-        {
-            SetStatus($"Exit handling failed: {FormatExceptionMessage(ex)}");
-        }
+        return _sessionOrchestrator.HandleExitAsync(
+            session,
+            ExitOutputDrainPasses,
+            ExitOutputDrainInterval,
+            force => FlushPendingOutput(forceEndTransientModes: force),
+            UnwireSessionEvents,
+            ResetViewForSessionStop);
     }
 
     private void CursorBlinkTimer_Tick(object? sender, EventArgs e)
@@ -1350,9 +1153,8 @@ public partial class TerminalTabView : UserControl
             _outputBatch.SetPrioritizeNextRender(true);
             return true;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Send failed: {ex.Message}");
             return false;
         }
     }
@@ -1515,9 +1317,8 @@ public partial class TerminalTabView : UserControl
             _cursorBlinkVisible = true;
             return true;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Send failed: {ex.Message}");
             return false;
         }
     }
@@ -1550,7 +1351,6 @@ public partial class TerminalTabView : UserControl
         _viewportState.ResumeFollowing();
         TerminalScrollHost.ScrollToVerticalOffset(
             Math.Max(0, TerminalOutput.ExtentHeight - TerminalOutput.ViewportHeight));
-        UpdateTerminalChrome();
     }
 
     private void SendInterrupt()
@@ -1580,9 +1380,8 @@ public partial class TerminalTabView : UserControl
 
             text = Clipboard.GetText();
         }
-        catch (System.Runtime.InteropServices.ExternalException ex)
+        catch (System.Runtime.InteropServices.ExternalException)
         {
-            SetStatus($"Paste failed: the clipboard is in use by another program ({ex.Message.Trim()}).");
             return;
         }
 
@@ -1656,29 +1455,12 @@ public partial class TerminalTabView : UserControl
         {
             Clipboard.SetDataObject(data, copy: true);
         }
-        catch (System.Runtime.InteropServices.ExternalException ex)
+        catch (System.Runtime.InteropServices.ExternalException)
         {
-            SetStatus($"Copy failed: the clipboard is in use by another program ({ex.Message.Trim()}).");
             return false;
         }
 
-        SetStatus("Copied selection.");
         return true;
-    }
-
-    private void UpdateUiState(bool isRunning)
-    {
-        bool isBusy = _isSessionTransitionActive || _isRecovering || _isClosingWindow;
-        StartButton.IsEnabled = !isRunning && !isBusy;
-        StopButton.IsEnabled = isRunning && !isBusy;
-        RecoverButton.IsEnabled = isRunning && !isBusy;
-        RestartButton.IsEnabled = isRunning && !isBusy;
-        PasteButton.IsEnabled = isRunning && !isBusy;
-        InterruptButton.IsEnabled = isRunning && !isBusy && SupportsTerminalInput();
-        CommandTextBox.IsEnabled = !isRunning && !isBusy;
-        ProfileComboBox.IsEnabled = !isRunning && !isBusy;
-        WorkingDirectoryTextBox.IsEnabled = !isRunning && !isBusy;
-        WorkingDirectoryHereButton.IsEnabled = !isRunning && !isBusy;
     }
 
     private void RequestDocumentRender(bool immediate = false)
@@ -1838,7 +1620,6 @@ public partial class TerminalTabView : UserControl
             UpdateInputProxyPosition(restoredVerticalOffset);
             UpdateWindowTitle();
             UpdateFindMatchCount();
-            UpdateTerminalChrome();
         }
         finally
         {
@@ -2491,7 +2272,6 @@ public partial class TerminalTabView : UserControl
             TerminalScrollHost.ScrollToHorizontalOffset(0);
         }
 
-        UpdateTerminalChrome();
         return targetOffset;
     }
 
@@ -2500,7 +2280,6 @@ public partial class TerminalTabView : UserControl
         _viewportState.UpdateFollowState(
             _terminalBuffer.IsAlternateScreenActive,
             GetDistanceFromBottom());
-        UpdateTerminalChrome();
     }
 
     private void ApplyAlternateScreenViewportMode(bool isAlternateScreenActive)
@@ -2589,9 +2368,9 @@ public partial class TerminalTabView : UserControl
         {
             _session.Write(text);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Terminal response failed: {ex.Message}");
+            // The session has ended: nobody is waiting for the reply.
         }
     }
 
@@ -2600,11 +2379,10 @@ public partial class TerminalTabView : UserControl
         try
         {
             Clipboard.SetText(text ?? string.Empty);
-            SetStatus("Clipboard updated by terminal.");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Clipboard update failed: {ex.Message}");
+            // Another program holds the clipboard; the request is dropped.
         }
     }
 
@@ -2615,19 +2393,14 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        if (!_launchState.TryUpdateActiveWorkingDirectory(
-                path,
-                Environment.CurrentDirectory,
-                Path.GetFullPath,
-                out string? canonicalPath))
+        try
         {
-            return;
+            WorkingDirectory = Path.GetFullPath(path);
         }
-
-        _suppressWorkingDirectoryTextChanged = true;
-        WorkingDirectoryTextBox.Text = canonicalPath;
-        _suppressWorkingDirectoryTextChanged = false;
-        UpdateTerminalChrome();
+        catch (Exception)
+        {
+            // Not a usable path; keep the last known one.
+        }
     }
 
     private void TerminalBuffer_DesktopNotificationRequested(object? sender, Terminal.Buffer.TerminalDesktopNotification notification)
@@ -2732,34 +2505,7 @@ public partial class TerminalTabView : UserControl
         }
 
         UpdateStickyCommand();
-
-        if (e.ZoneType == ShellCommandZoneType.CommandDone &&
-            FormatCommandFinishedStatus(e.ExitCode, _commandNavigation.LastCommand?.Duration) is { } status)
-        {
-            SetStatus(status);
-        }
     }
-
-    /// <summary>
-    /// The status line for a finished command: a failure always, a success only when it ran long
-    /// enough for the time to be worth reading (a quick <c>ls</c> should not churn the status bar).
-    /// </summary>
-    internal static string? FormatCommandFinishedStatus(int? exitCode, TimeSpan? duration)
-    {
-        string? took = duration is { } d ? FormatCommandDuration(d) : null;
-        if (exitCode is { } code && code != 0)
-        {
-            return took is null
-                ? $"Command exited with code {code}."
-                : $"Command exited with code {code} after {took}.";
-        }
-
-        return duration is { } elapsed && elapsed >= CommandDurationStatusThreshold
-            ? $"Command finished in {took}."
-            : null;
-    }
-
-    private static readonly TimeSpan CommandDurationStatusThreshold = TimeSpan.FromSeconds(1);
 
     /// <summary>Compact human duration: <c>850ms</c>, <c>12.3s</c>, <c>4m 05s</c>, <c>1h 02m</c>.</summary>
     internal static string FormatCommandDuration(TimeSpan duration)
@@ -3049,9 +2795,9 @@ public partial class TerminalTabView : UserControl
             string text = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
             _session.Write(_clipboardState.BuildOsc52Response(selectionTargets, text));
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Clipboard query failed: {ex.Message}");
+            // Another program holds the clipboard, or the session has ended: no reply.
         }
     }
 
@@ -3253,16 +2999,6 @@ public partial class TerminalTabView : UserControl
         return _session?.Capabilities.SupportsTerminalInput ?? false;
     }
 
-    private string BuildSessionStartedMessage(string commandLine)
-    {
-        if (_session is null)
-        {
-            return $"Started: {commandLine}";
-        }
-
-        return $"Started ({_session.Capabilities.DisplayName}): {commandLine}";
-    }
-
     private bool TryGetMouseCell(Point position, out int column, out int row)
     {
         var (charWidth, charHeight) = MeasureCharacterCell();
@@ -3386,8 +3122,7 @@ public partial class TerminalTabView : UserControl
 
         string nextTitle = TerminalTabTitleResolver.Resolve(
             _terminalBuffer.WindowTitle,
-            GetEffectiveTabTitleCommandLine(),
-            GetSelectedProfile());
+            CommandLine);
         if (string.Equals(HeaderTitle, nextTitle, StringComparison.Ordinal))
         {
             return;
@@ -3396,21 +3131,6 @@ public partial class TerminalTabView : UserControl
         HeaderTitle = nextTitle;
         HeaderTitleChanged?.Invoke(this, nextTitle);
     }
-
-    private string GetEffectiveTabTitleCommandLine()
-    {
-        return _launchState.GetActiveCommandLineOr(CommandTextBox.Text);
-    }
-
-    private void SetStatus(string message)
-    {
-        StatusText.Text = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        UpdateTerminalChrome();
-    }
-
-    public string CommandLine => _launchState.GetEffectiveCommandLine(TerminalProfileCatalog.BuildDefaultCommandLine());
-
-    public string WorkingDirectory => _launchState.GetEffectiveWorkingDirectory(Environment.CurrentDirectory);
 
     public void FocusTerminal()
     {
@@ -3424,16 +3144,6 @@ public partial class TerminalTabView : UserControl
         return brush;
     }
 
-    private static string FormatExceptionMessage(Exception ex)
-    {
-        if (ex is Win32Exception win32)
-        {
-            return $"{win32.Message} (Win32={win32.NativeErrorCode}, HRESULT=0x{win32.HResult:X8})";
-        }
-
-        return $"{ex.Message} (HRESULT=0x{ex.HResult:X8})";
-    }
-
     private static bool IsSignificantViewportChange(double change)
     {
         return !double.IsNaN(change) &&
@@ -3443,118 +3153,11 @@ public partial class TerminalTabView : UserControl
 
     private void SessionWatchdog_Tick(object? sender, EventArgs e)
     {
-        _ = BeginAutomaticRecovery();
-    }
-
-    private Task BeginAutomaticRecovery()
-    {
-        string recoveredCommandLine = _launchState.ActiveCommandLine;
-        string recoveredWorkingDirectory = _launchState.ActiveWorkingDirectory;
-        bool updateUi = false;
-        Task<TerminalRecoveryResult> recovery = _sessionOrchestrator.RecoverStalledAsync(
+        _ = _sessionOrchestrator.RecoverStalledAsync(
             InitialOutputTimeout,
             IdleOutputTimeout,
             MaxAutoRecoveryAttempts,
-            CreateRecoveryPreparation(
-                isAutomatic: true,
-                recoveredCommandLine,
-                recoveredWorkingDirectory),
-            () => StartTerminalAsync(focusTerminal: true),
-            () =>
-            {
-                updateUi = true;
-                UpdateUiState(_session is not null);
-            });
-        return ObserveRecoveryAsync(recovery, updateUi);
-    }
-
-    private async Task RecoverSessionAsync()
-    {
-        UpdateUiState(_session is not null);
-        try
-        {
-            // Capture the active session's launch parameters before stopping
-            string recoveredCommandLine = _launchState.ActiveCommandLine;
-            string recoveredWorkingDirectory = _launchState.ActiveWorkingDirectory;
-
-            ITerminalSession? session = _session;
-            if (session is null)
-            {
-                return;
-            }
-
-            Task<TerminalRecoveryResult> recovery = _sessionOrchestrator.RecoverAsync(
-                session,
-                isAutomatic: false,
-                MaxAutoRecoveryAttempts,
-                CreateRecoveryPreparation(
-                    isAutomatic: false,
-                    recoveredCommandLine,
-                    recoveredWorkingDirectory),
-                () => StartTerminalAsync(focusTerminal: true));
-            UpdateUiState(_session is not null);
-            TerminalRecoveryResult result = await recovery;
-
-            ApplyRecoveryResult(result);
-        }
-        finally
-        {
-            UpdateUiState(_session is not null);
-        }
-    }
-
-    private Action CreateRecoveryPreparation(
-        bool isAutomatic,
-        string recoveredCommandLine,
-        string recoveredWorkingDirectory) => () =>
-    {
-        if (!string.IsNullOrEmpty(recoveredCommandLine))
-        {
-            CommandTextBox.Text = recoveredCommandLine;
-        }
-
-        if (!string.IsNullOrEmpty(recoveredWorkingDirectory))
-        {
-            WorkingDirectoryTextBox.Text = recoveredWorkingDirectory;
-        }
-
-        SetStatus(isAutomatic
-            ? "Initial output stalled. Unlocking and restarting session..."
-            : "Recover requested. Unlocking and restarting session...");
-    };
-
-    private async Task ObserveRecoveryAsync(
-        Task<TerminalRecoveryResult> recovery,
-        bool updateUi)
-    {
-        if (updateUi)
-        {
-            UpdateUiState(_session is not null);
-        }
-
-        try
-        {
-            ApplyRecoveryResult(await recovery);
-        }
-        finally
-        {
-            if (updateUi)
-            {
-                UpdateUiState(_session is not null);
-            }
-        }
-    }
-
-    private void ApplyRecoveryResult(TerminalRecoveryResult result)
-    {
-        if (result.Status == TerminalRecoveryStatus.LimitReached)
-        {
-            SetStatus("Initial output stalled. Click Recover.");
-        }
-        else if (result.Status == TerminalRecoveryStatus.Failed && result.Error is not null)
-        {
-            SetStatus($"Recovery failed: {FormatExceptionMessage(result.Error)}");
-        }
+            () => StartTerminalAsync(focusTerminal: true));
     }
 
     private (short Columns, short Rows) CalculateTerminalSize()

@@ -72,18 +72,6 @@ public sealed class TerminalCommandDurationTests
     }
 
     [Fact]
-    public void FinishedStatusReportsFailuresAlwaysAndSuccessOnlyWhenSlow()
-    {
-        Assert.Equal("Command exited with code 1.", TerminalTabView.FormatCommandFinishedStatus(1, null));
-        Assert.Equal(
-            "Command exited with code 1 after 250ms.",
-            TerminalTabView.FormatCommandFinishedStatus(1, TimeSpan.FromMilliseconds(250)));
-        Assert.Null(TerminalTabView.FormatCommandFinishedStatus(0, TimeSpan.FromMilliseconds(250)));
-        Assert.Null(TerminalTabView.FormatCommandFinishedStatus(null, null));
-        Assert.Equal("Command finished in 3.0s.", TerminalTabView.FormatCommandFinishedStatus(0, TimeSpan.FromSeconds(3)));
-    }
-
-    [Fact]
     public void CommandMetaShowsOutcomeAndDuration()
     {
         Assert.Equal(string.Empty, TerminalTabView.FormatCommandMeta(null));

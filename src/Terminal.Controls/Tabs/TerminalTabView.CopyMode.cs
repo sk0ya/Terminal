@@ -128,13 +128,13 @@ public partial class TerminalTabView
         }
 
         e.Handled = true;
-        if (_keyBindings.Matches("CopyMode", key, modifiers))
+        if ((key, modifiers) == (Key.X, ControlShift))
         {
             ExitCopyMode();
             return;
         }
 
-        if (_keyBindings.Matches("Copy", key, modifiers))
+        if ((key, modifiers) == (Key.C, ControlShift))
         {
             CopyFromCopyMode();
             return;

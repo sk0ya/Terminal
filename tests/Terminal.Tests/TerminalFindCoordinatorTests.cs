@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 using Terminal.Tabs;
 
 namespace Terminal.Tests;
@@ -100,13 +102,13 @@ public sealed class TerminalFindCoordinatorTests
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKey.Enter)]
-    [InlineData((int)TerminalFindKey.F3)]
+    [InlineData((int)Key.Enter)]
+    [InlineData((int)Key.F3)]
     public void ResolveKeyMovesForwardWithoutShift(int keyValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            (TerminalFindKey)keyValue,
-            TerminalFindKeyModifiers.Control | TerminalFindKeyModifiers.Alt);
+            (Key)keyValue,
+            ModifierKeys.Control | ModifierKeys.Alt);
 
         Assert.Equal(TerminalFindKeyActionKind.Move, action.Kind);
         Assert.True(action.Forward);
@@ -114,16 +116,16 @@ public sealed class TerminalFindCoordinatorTests
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKey.Enter)]
-    [InlineData((int)TerminalFindKey.F3)]
+    [InlineData((int)Key.Enter)]
+    [InlineData((int)Key.F3)]
     public void ResolveKeyMovesBackwardWheneverShiftIsPresent(int keyValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            (TerminalFindKey)keyValue,
-            TerminalFindKeyModifiers.Shift |
-            TerminalFindKeyModifiers.Alt |
-            TerminalFindKeyModifiers.Control |
-            TerminalFindKeyModifiers.Windows);
+            (Key)keyValue,
+            ModifierKeys.Shift |
+            ModifierKeys.Alt |
+            ModifierKeys.Control |
+            ModifierKeys.Windows);
 
         Assert.Equal(TerminalFindKeyActionKind.Move, action.Kind);
         Assert.False(action.Forward);
@@ -134,11 +136,11 @@ public sealed class TerminalFindCoordinatorTests
     public void ResolveKeyClosesOnEscapeRegardlessOfModifiers()
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            TerminalFindKey.Escape,
-            TerminalFindKeyModifiers.Shift |
-            TerminalFindKeyModifiers.Alt |
-            TerminalFindKeyModifiers.Control |
-            TerminalFindKeyModifiers.Windows);
+            Key.Escape,
+            ModifierKeys.Shift |
+            ModifierKeys.Alt |
+            ModifierKeys.Control |
+            ModifierKeys.Windows);
 
         Assert.Equal(TerminalFindKeyActionKind.Close, action.Kind);
         Assert.True(action.Handled);
@@ -148,38 +150,38 @@ public sealed class TerminalFindCoordinatorTests
     public void ResolveKeyTogglesCaseSensitivityWhenAltIsPresentWithOtherModifiers()
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            TerminalFindKey.C,
-            TerminalFindKeyModifiers.Alt |
-            TerminalFindKeyModifiers.Shift |
-            TerminalFindKeyModifiers.Control |
-            TerminalFindKeyModifiers.Windows);
+            Key.C,
+            ModifierKeys.Alt |
+            ModifierKeys.Shift |
+            ModifierKeys.Control |
+            ModifierKeys.Windows);
 
         Assert.Equal(TerminalFindKeyActionKind.ToggleCaseSensitivity, action.Kind);
         Assert.True(action.Handled);
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKey.C, (int)TerminalFindKeyModifiers.None)]
-    [InlineData((int)TerminalFindKey.C, (int)TerminalFindKeyModifiers.Shift)]
-    [InlineData((int)TerminalFindKey.Other, (int)TerminalFindKeyModifiers.Alt)]
+    [InlineData((int)Key.C, (int)ModifierKeys.None)]
+    [InlineData((int)Key.C, (int)ModifierKeys.Shift)]
+    [InlineData((int)Key.A, (int)ModifierKeys.Alt)]
     public void ResolveKeyLeavesUnsupportedInputUnhandled(int keyValue, int modifierValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            (TerminalFindKey)keyValue,
-            (TerminalFindKeyModifiers)modifierValue);
+            (Key)keyValue,
+            (ModifierKeys)modifierValue);
 
         Assert.Equal(TerminalFindKeyActionKind.None, action.Kind);
         Assert.False(action.Handled);
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKey.F3)]
-    [InlineData((int)TerminalFindKey.Escape)]
+    [InlineData((int)Key.F3)]
+    [InlineData((int)Key.Escape)]
     public void ResolveWindowKeyLeavesFindKeysUnhandledWhenClosed(int keyValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveWindowKey(
-            (TerminalFindKey)keyValue,
-            TerminalFindKeyModifiers.Shift | TerminalFindKeyModifiers.Alt,
+            (Key)keyValue,
+            ModifierKeys.Shift | ModifierKeys.Alt,
             isOpen: false);
 
         Assert.Equal(TerminalFindKeyActionKind.None, action.Kind);
@@ -187,15 +189,15 @@ public sealed class TerminalFindCoordinatorTests
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKeyModifiers.None)]
-    [InlineData((int)(TerminalFindKeyModifiers.Control |
-        TerminalFindKeyModifiers.Alt |
-        TerminalFindKeyModifiers.Windows))]
+    [InlineData((int)ModifierKeys.None)]
+    [InlineData((int)(ModifierKeys.Control |
+        ModifierKeys.Alt |
+        ModifierKeys.Windows))]
     public void ResolveWindowKeyMovesForwardOnF3WithoutShift(int modifierValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveWindowKey(
-            TerminalFindKey.F3,
-            (TerminalFindKeyModifiers)modifierValue,
+            Key.F3,
+            (ModifierKeys)modifierValue,
             isOpen: true);
 
         Assert.Equal(TerminalFindKeyActionKind.Move, action.Kind);
@@ -204,16 +206,16 @@ public sealed class TerminalFindCoordinatorTests
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKeyModifiers.Shift)]
-    [InlineData((int)(TerminalFindKeyModifiers.Shift |
-        TerminalFindKeyModifiers.Control |
-        TerminalFindKeyModifiers.Alt |
-        TerminalFindKeyModifiers.Windows))]
+    [InlineData((int)ModifierKeys.Shift)]
+    [InlineData((int)(ModifierKeys.Shift |
+        ModifierKeys.Control |
+        ModifierKeys.Alt |
+        ModifierKeys.Windows))]
     public void ResolveWindowKeyMovesBackwardOnF3WithShift(int modifierValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveWindowKey(
-            TerminalFindKey.F3,
-            (TerminalFindKeyModifiers)modifierValue,
+            Key.F3,
+            (ModifierKeys)modifierValue,
             isOpen: true);
 
         Assert.Equal(TerminalFindKeyActionKind.Move, action.Kind);
@@ -225,11 +227,11 @@ public sealed class TerminalFindCoordinatorTests
     public void ResolveWindowKeyClosesOnEscapeWithAnyModifiers()
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveWindowKey(
-            TerminalFindKey.Escape,
-            TerminalFindKeyModifiers.Shift |
-            TerminalFindKeyModifiers.Control |
-            TerminalFindKeyModifiers.Alt |
-            TerminalFindKeyModifiers.Windows,
+            Key.Escape,
+            ModifierKeys.Shift |
+            ModifierKeys.Control |
+            ModifierKeys.Alt |
+            ModifierKeys.Windows,
             isOpen: true);
 
         Assert.Equal(TerminalFindKeyActionKind.Close, action.Kind);
@@ -237,14 +239,14 @@ public sealed class TerminalFindCoordinatorTests
     }
 
     [Theory]
-    [InlineData((int)TerminalFindKey.Enter, (int)TerminalFindKeyModifiers.None)]
-    [InlineData((int)TerminalFindKey.C, (int)TerminalFindKeyModifiers.Alt)]
-    [InlineData((int)TerminalFindKey.Other, (int)TerminalFindKeyModifiers.None)]
+    [InlineData((int)Key.Enter, (int)ModifierKeys.None)]
+    [InlineData((int)Key.C, (int)ModifierKeys.Alt)]
+    [InlineData((int)Key.A, (int)ModifierKeys.None)]
     public void ResolveWindowKeyLeavesOtherOpenPopupInputUnhandled(int keyValue, int modifierValue)
     {
         TerminalFindKeyAction action = TerminalFindCoordinator.ResolveWindowKey(
-            (TerminalFindKey)keyValue,
-            (TerminalFindKeyModifiers)modifierValue,
+            (Key)keyValue,
+            (ModifierKeys)modifierValue,
             isOpen: true);
 
         Assert.Equal(TerminalFindKeyActionKind.None, action.Kind);

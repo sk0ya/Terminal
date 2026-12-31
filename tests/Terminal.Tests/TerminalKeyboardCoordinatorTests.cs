@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 using Terminal.Tabs;
 
 namespace Terminal.Tests;
@@ -11,20 +13,32 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Proxy,
-            TerminalKeyboardKey.V,
-            TerminalKeyboardModifiers.Control,
+            Key.V,
+            ModifierKeys.Control | ModifierKeys.Shift,
             pending: true,
             ime: true);
 
         Assert.Equal(TerminalKeyboardActionKind.Paste, action.Kind);
     }
 
+    [Theory]
+    [InlineData(Key.C, ModifierKeys.Control | ModifierKeys.Shift, (int)TerminalKeyboardActionKind.Copy)]
+    [InlineData(Key.Insert, ModifierKeys.Control, (int)TerminalKeyboardActionKind.Copy)]
+    [InlineData(Key.V, ModifierKeys.Control | ModifierKeys.Shift, (int)TerminalKeyboardActionKind.Paste)]
+    [InlineData(Key.Insert, ModifierKeys.Shift, (int)TerminalKeyboardActionKind.Paste)]
+    [InlineData(Key.F, ModifierKeys.Control | ModifierKeys.Shift, (int)TerminalKeyboardActionKind.OpenFind)]
+    [InlineData(Key.R, ModifierKeys.Control, (int)TerminalKeyboardActionKind.OpenHistory)]
+    [InlineData(Key.Up, ModifierKeys.Control | ModifierKeys.Shift, (int)TerminalKeyboardActionKind.ScrollPreviousCommand)]
+    [InlineData(Key.Down, ModifierKeys.Control | ModifierKeys.Shift, (int)TerminalKeyboardActionKind.ScrollNextCommand)]
+    public void TerminalShortcutsAreFixed(Key key, ModifierKeys modifiers, int expected) =>
+        Assert.Equal((TerminalKeyboardActionKind)expected, Resolve(TerminalKeyboardSource.Proxy, key, modifiers).Kind);
+
     [Fact]
     public void ProxyEnterWithPendingTextQueuesFlushWithoutHandlingKey()
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Proxy,
-            TerminalKeyboardKey.Enter,
+            Key.Enter,
             pending: true,
             enter: "\r");
 
@@ -36,7 +50,7 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Output,
-            TerminalKeyboardKey.Other,
+            Key.L,
             ime: true,
             special: "\u001b[kitty");
 
@@ -48,8 +62,8 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Output,
-            TerminalKeyboardKey.Other,
-            TerminalKeyboardModifiers.Control,
+            Key.L,
+            ModifierKeys.Control,
             control: "\u001b[27;5;120~");
 
         Assert.Equal(TerminalKeyboardActionKind.SendText, action.Kind);
@@ -62,7 +76,7 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Proxy,
-            TerminalKeyboardKey.Up,
+            Key.Up,
             special: "\u001b[1;5A");
 
         Assert.Equal(TerminalKeyboardActionKind.SendText, action.Kind);
@@ -74,7 +88,7 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Output,
-            TerminalKeyboardKey.NumPad1,
+            Key.NumPad1,
             keypad: true,
             special: "fallback");
 
@@ -88,8 +102,8 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Output,
-            TerminalKeyboardKey.V,
-            TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Windows,
+            Key.V,
+            ModifierKeys.Control | ModifierKeys.Windows,
             control: "\u0016");
 
         Assert.Equal(TerminalKeyboardActionKind.SendText, action.Kind);
@@ -100,10 +114,10 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Proxy,
-            TerminalKeyboardKey.V,
-            TerminalKeyboardModifiers.Control,
+            Key.V,
+            ModifierKeys.Control,
             ime: true,
-            shortcutKey: TerminalKeyboardKey.Other);
+            shortcutKey: Key.L);
 
         Assert.Equal(TerminalKeyboardActionKind.PassThrough, action.Kind);
     }
@@ -113,7 +127,7 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Output,
-            TerminalKeyboardKey.Enter);
+            Key.Enter);
 
         Assert.Equal(TerminalKeyboardActionKind.PassThrough, action.Kind);
         Assert.True(action.FlushProxyFirst);
@@ -124,35 +138,13 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             TerminalKeyboardSource.Output,
-            TerminalKeyboardKey.Up,
-            TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Shift,
+            Key.Up,
+            ModifierKeys.Control | ModifierKeys.Shift,
             special: "\u001b[1;6A");
 
         Assert.Equal(TerminalKeyboardActionKind.ScrollPreviousCommand, action.Kind);
         Assert.Equal("\u001b[1;6A", action.Text);
         Assert.True(action.FlushProxyFirst);
-    }
-
-    [Fact]
-    public void ConfiguredShortcutsReplaceBuiltInChordRatherThanAddingToIt()
-    {
-        TerminalKeyboardAction oldChord = _coordinator.Resolve(new(
-            TerminalKeyboardSource.Output, TerminalKeyboardKey.V, TerminalKeyboardKey.V,
-            TerminalKeyboardModifiers.Control, TerminalKeyboardModifiers.Control,
-            HasSession: true, HasPendingProxyText: false, IsImeInput: false,
-            SupportsTerminalInput: true, ApplicationKeypadEnabled: false,
-            ControlSequence: "\u0016", EnterSequence: null, SpecialSequence: null,
-            ConfiguredShortcut: null, UseConfiguredShortcuts: true));
-        Assert.Equal(TerminalKeyboardActionKind.SendText, oldChord.Kind);
-
-        TerminalKeyboardAction newChord = _coordinator.Resolve(new(
-            TerminalKeyboardSource.Output, TerminalKeyboardKey.Other, TerminalKeyboardKey.Other,
-            TerminalKeyboardModifiers.Alt, TerminalKeyboardModifiers.Alt,
-            HasSession: true, HasPendingProxyText: false, IsImeInput: false,
-            SupportsTerminalInput: true, ApplicationKeypadEnabled: false,
-            ControlSequence: null, EnterSequence: null, SpecialSequence: null,
-            ConfiguredShortcut: TerminalKeyboardActionKind.Paste, UseConfiguredShortcuts: true));
-        Assert.Equal(TerminalKeyboardActionKind.Paste, newChord.Kind);
     }
 
     // Win+V (clipboard history) injects a plain Ctrl+V. With text on the clipboard it has to paste;
@@ -166,12 +158,11 @@ public sealed class TerminalKeyboardCoordinatorTests
             ? TerminalKeyboardActionKind.Paste
             : TerminalKeyboardActionKind.SendText;
         TerminalKeyboardAction action = _coordinator.Resolve(new(
-            TerminalKeyboardSource.Proxy, TerminalKeyboardKey.V, TerminalKeyboardKey.V,
-            TerminalKeyboardModifiers.Control, TerminalKeyboardModifiers.Control,
+            TerminalKeyboardSource.Proxy, Key.V, Key.V,
+            ModifierKeys.Control, ModifierKeys.Control,
             HasSession: true, HasPendingProxyText: false, IsImeInput: false,
             SupportsTerminalInput: true, ApplicationKeypadEnabled: false,
             ControlSequence: "\u0016", EnterSequence: null, SpecialSequence: null,
-            ConfiguredShortcut: null, UseConfiguredShortcuts: true,
             CtrlVPastesClipboardText: pastesText));
 
         Assert.Equal(expected, action.Kind);
@@ -195,8 +186,8 @@ public sealed class TerminalKeyboardCoordinatorTests
     {
         TerminalKeyboardAction action = Resolve(
             source,
-            TerminalKeyboardKey.Other,
-            TerminalKeyboardModifiers.Control,
+            Key.L,
+            ModifierKeys.Control,
             control: "\f");
 
         Assert.Equal(TerminalKeyboardActionKind.SendText, action.Kind);
@@ -205,18 +196,18 @@ public sealed class TerminalKeyboardCoordinatorTests
 
     private TerminalKeyboardAction Resolve(
         TerminalKeyboardSource source,
-        TerminalKeyboardKey key,
-        TerminalKeyboardModifiers modifiers = TerminalKeyboardModifiers.None,
+        Key key,
+        ModifierKeys modifiers = ModifierKeys.None,
         bool pending = false,
         bool ime = false,
         bool keypad = false,
         string? control = null,
         string? enter = null,
         string? special = null,
-        TerminalKeyboardKey? shortcutKey = null) =>
+        Key? shortcutKey = null) =>
         _coordinator.Resolve(new(
             source, key, shortcutKey ?? key, modifiers,
-            TerminalModifiers: modifiers & ~TerminalKeyboardModifiers.Windows,
+            TerminalModifiers: modifiers & ~ModifierKeys.Windows,
             HasSession: true, pending, ime,
             SupportsTerminalInput: true, keypad, control, enter, special));
 }

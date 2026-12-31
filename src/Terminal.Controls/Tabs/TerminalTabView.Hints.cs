@@ -158,13 +158,11 @@ public partial class TerminalTabView
         {
             Clipboard.SetText(text);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetStatus($"Clipboard update failed: {ex.Message}");
             return;
         }
 
-        SetStatus($"Copied {text}");
         if (paste && _session is not null)
         {
             TerminalPasteAction action = _clipboardState.ResolvePaste(

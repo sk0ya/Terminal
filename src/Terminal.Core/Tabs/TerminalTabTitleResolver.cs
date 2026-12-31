@@ -1,7 +1,7 @@
 using System.IO;
+using System.Text;
 
 using Terminal.Sessions;
-using Terminal.Settings;
 
 namespace Terminal.Tabs;
 
@@ -9,22 +9,24 @@ internal static class TerminalTabTitleResolver
 {
     private static readonly string[] TitleSeparators = [" - ", " | ", " — ", " – "];
 
-    public static string Resolve(string? terminalTitle, string? commandLine, TerminalProfileDefinition profile)
+    public static string Resolve(string? terminalTitle, string? commandLine)
     {
-        string fallbackTitle = ResolveProfileOrAppTitle(commandLine, profile);
+        string fallbackTitle = BuildAppTitle(commandLine);
         string? dynamicTitle = TryResolveDynamicTitle(terminalTitle, fallbackTitle);
         return dynamicTitle ?? fallbackTitle;
     }
 
-    internal static string ResolveProfileOrAppTitle(string? commandLine, TerminalProfileDefinition profile)
+    /// <summary>保存する端末出力のファイル名。題が無ければ起動したコマンド行を使う。</summary>
+    public static string BuildTranscriptFileName(string? windowTitle, string commandLine, DateTime now)
     {
-        if (!profile.IsCustom && !string.IsNullOrWhiteSpace(profile.DisplayName))
+        var name = new StringBuilder(string.IsNullOrWhiteSpace(windowTitle) ? commandLine : windowTitle);
+        foreach (char invalid in Path.GetInvalidFileNameChars())
         {
-            return profile.DisplayName.Trim();
+            name.Replace(invalid, '-');
         }
 
-        string appTitle = BuildAppTitle(commandLine);
-        return string.IsNullOrWhiteSpace(appTitle) ? "Terminal" : appTitle;
+        string sanitized = name.ToString().Trim();
+        return $"{now:yyyyMMdd-HHmmss}-{(sanitized.Length == 0 ? "terminal" : sanitized)}.txt";
     }
 
     internal static string? TryResolveDynamicTitle(string? terminalTitle, string fallbackTitle)

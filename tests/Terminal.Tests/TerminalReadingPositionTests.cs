@@ -115,5 +115,5 @@ public sealed class TerminalReadingPositionTests
     });
 
     private static int TopLine(TerminalTabView view) =>
-        (int)Math.Round(view.TerminalOutput.VerticalOffset / (view.TerminalOutput.ExtentHeight / view.TerminalOutput.LineCount));
+        (int)Math.Round(view.TerminalOutput.VerticalOffset / view.TerminalOutput.CharacterCellSize.Height);
 }

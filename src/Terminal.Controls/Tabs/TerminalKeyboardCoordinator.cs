@@ -1,14 +1,8 @@
+using System.Windows.Input;
+
 namespace Terminal.Tabs;
 
-[Flags]
-internal enum TerminalKeyboardModifiers { None = 0, Shift = 1, Control = 2, Alt = 4, Windows = 8 }
 internal enum TerminalKeyboardSource { Output, Proxy }
-internal enum TerminalKeyboardKey
-{
-    Other, Enter, C, V, R, F, Insert, Up, Down, Left, Right,
-    NumPad0, NumPad1, NumPad2, NumPad3, NumPad4, NumPad5, NumPad6, NumPad7,
-    NumPad8, NumPad9, Multiply, Add, Separator, Subtract, Decimal, Divide
-}
 internal enum TerminalKeyboardActionKind
 {
     PassThrough, Copy, Paste, ScrollPreviousCommand, ScrollNextCommand,
@@ -17,10 +11,10 @@ internal enum TerminalKeyboardActionKind
 
 internal sealed record TerminalKeyboardRequest(
     TerminalKeyboardSource Source,
-    TerminalKeyboardKey Key,
-    TerminalKeyboardKey ShortcutKey,
-    TerminalKeyboardModifiers Modifiers,
-    TerminalKeyboardModifiers TerminalModifiers,
+    Key Key,
+    Key ShortcutKey,
+    ModifierKeys Modifiers,
+    ModifierKeys TerminalModifiers,
     bool HasSession,
     bool HasPendingProxyText,
     bool IsImeInput,
@@ -29,8 +23,6 @@ internal sealed record TerminalKeyboardRequest(
     string? ControlSequence,
     string? EnterSequence,
     string? SpecialSequence,
-    TerminalKeyboardActionKind? ConfiguredShortcut = null,
-    bool UseConfiguredShortcuts = false,
     bool CtrlVPastesClipboardText = false);
 
 internal sealed record TerminalKeyboardAction(
@@ -47,9 +39,7 @@ internal sealed class TerminalKeyboardCoordinator
             return Pass();
         }
 
-        TerminalKeyboardAction? clipboard = request.UseConfiguredShortcuts
-            ? ResolveConfiguredShortcut(request.ConfiguredShortcut, request.ShortcutKey, request.Modifiers, request.CtrlVPastesClipboardText)
-            : ResolveClipboard(request.ShortcutKey, request.Modifiers);
+        TerminalKeyboardAction? clipboard = ResolveShortcut(request) is { } kind ? new(kind) : null;
         if (clipboard is not null)
         {
             if (clipboard.Kind is TerminalKeyboardActionKind.ScrollPreviousCommand or
@@ -67,15 +57,15 @@ internal sealed class TerminalKeyboardCoordinator
         }
 
         if (request.Source == TerminalKeyboardSource.Output &&
-            request.Modifiers.HasFlag(TerminalKeyboardModifiers.Shift) &&
-            !request.Modifiers.HasFlag(TerminalKeyboardModifiers.Control) &&
-            request.Key is TerminalKeyboardKey.Up or TerminalKeyboardKey.Down or
-                TerminalKeyboardKey.Left or TerminalKeyboardKey.Right)
+            request.Modifiers.HasFlag(ModifierKeys.Shift) &&
+            !request.Modifiers.HasFlag(ModifierKeys.Control) &&
+            request.Key is Key.Up or Key.Down or
+                Key.Left or Key.Right)
         {
             return new(TerminalKeyboardActionKind.LocalSelection);
         }
 
-        if (request.Source == TerminalKeyboardSource.Proxy && request.Key == TerminalKeyboardKey.Enter)
+        if (request.Source == TerminalKeyboardSource.Proxy && request.Key == Key.Enter)
         {
             if (request.HasPendingProxyText)
             {
@@ -95,7 +85,7 @@ internal sealed class TerminalKeyboardCoordinator
             return Pass();
         }
 
-        if (request.Source == TerminalKeyboardSource.Output && request.Key == TerminalKeyboardKey.Enter)
+        if (request.Source == TerminalKeyboardSource.Output && request.Key == Key.Enter)
         {
             return request.EnterSequence is null
                 ? Pass(flush: true)
@@ -105,15 +95,15 @@ internal sealed class TerminalKeyboardCoordinator
         bool flush = request.Source == TerminalKeyboardSource.Output;
         if (request.ControlSequence is not null)
         {
-            return request.Key == TerminalKeyboardKey.C &&
-                request.TerminalModifiers == TerminalKeyboardModifiers.Control
+            return request.Key == Key.C &&
+                request.TerminalModifiers == ModifierKeys.Control
                 ? new(TerminalKeyboardActionKind.Interrupt, FlushProxyFirst: flush)
                 : new(TerminalKeyboardActionKind.SendText, request.ControlSequence, flush);
         }
 
         string? keypad = request.SupportsTerminalInput &&
             request.ApplicationKeypadEnabled &&
-            request.Modifiers == TerminalKeyboardModifiers.None
+            request.Modifiers == ModifierKeys.None
             ? ResolveKeypad(request.Key)
             : null;
         if (keypad is not null)
@@ -126,38 +116,28 @@ internal sealed class TerminalKeyboardCoordinator
             : new(TerminalKeyboardActionKind.SendText, request.SpecialSequence, flush);
     }
 
-    private static TerminalKeyboardAction? ResolveClipboard(
-        TerminalKeyboardKey key,
-        TerminalKeyboardModifiers modifiers) => (key, modifiers) switch
+    private static TerminalKeyboardActionKind? ResolveShortcut(TerminalKeyboardRequest request)
     {
-        (TerminalKeyboardKey.C, TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.Copy),
-        (TerminalKeyboardKey.Insert, TerminalKeyboardModifiers.Control) => new(TerminalKeyboardActionKind.Copy),
-        (TerminalKeyboardKey.V, TerminalKeyboardModifiers.Control) => new(TerminalKeyboardActionKind.Paste),
-        (TerminalKeyboardKey.V, TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.Paste),
-        (TerminalKeyboardKey.Insert, TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.Paste),
-        (TerminalKeyboardKey.Up, TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.ScrollPreviousCommand),
-        (TerminalKeyboardKey.Down, TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.ScrollNextCommand),
-        (TerminalKeyboardKey.R, TerminalKeyboardModifiers.Control) => new(TerminalKeyboardActionKind.OpenHistory),
-        (TerminalKeyboardKey.F, TerminalKeyboardModifiers.Control | TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.OpenFind),
-        _ => null
-    };
-
-    private static TerminalKeyboardAction? ResolveConfiguredShortcut(
-        TerminalKeyboardActionKind? configured,
-        TerminalKeyboardKey key,
-        TerminalKeyboardModifiers modifiers,
-        bool ctrlVPastesClipboardText)
-    {
-        if (configured.HasValue) return new(configured.Value);
-        return (key, modifiers) switch
+        const ModifierKeys ControlShift = ModifierKeys.Control | ModifierKeys.Shift;
+        return (request.Key, request.Modifiers) switch
         {
-            // Windows clipboard history (Win+V) and most apps' paste send a plain Ctrl+V. Pasting
-            // text there is what the user means; the caller only sets the flag when the clipboard
-            // holds text and no image, so with an image ^V still reaches Claude Code's image paste.
-            (TerminalKeyboardKey.V, TerminalKeyboardModifiers.Control) when ctrlVPastesClipboardText => new(TerminalKeyboardActionKind.Paste),
-            (TerminalKeyboardKey.Insert, TerminalKeyboardModifiers.Control) => new(TerminalKeyboardActionKind.Copy),
-            (TerminalKeyboardKey.Insert, TerminalKeyboardModifiers.Shift) => new(TerminalKeyboardActionKind.Paste),
-            _ => null
+            (Key.C, ControlShift) => TerminalKeyboardActionKind.Copy,
+            (Key.V, ControlShift) => TerminalKeyboardActionKind.Paste,
+            (Key.F, ControlShift) => TerminalKeyboardActionKind.OpenFind,
+            (Key.R, ModifierKeys.Control) => TerminalKeyboardActionKind.OpenHistory,
+            (Key.Up, ControlShift) => TerminalKeyboardActionKind.ScrollPreviousCommand,
+            (Key.Down, ControlShift) => TerminalKeyboardActionKind.ScrollNextCommand,
+            // The raw key: while the IME is processing a key these must not act on the clipboard.
+            _ => (request.ShortcutKey, request.Modifiers) switch
+            {
+                // Windows clipboard history (Win+V) and most apps' paste send a plain Ctrl+V. Pasting
+                // text there is what the user means; the caller only sets the flag when the clipboard
+                // holds text and no image, so with an image ^V still reaches Claude Code's image paste.
+                (Key.V, ModifierKeys.Control) when request.CtrlVPastesClipboardText => TerminalKeyboardActionKind.Paste,
+                (Key.Insert, ModifierKeys.Control) => TerminalKeyboardActionKind.Copy,
+                (Key.Insert, ModifierKeys.Shift) => TerminalKeyboardActionKind.Paste,
+                _ => null
+            }
         };
     }
 
@@ -168,16 +148,16 @@ internal sealed class TerminalKeyboardCoordinator
         ? Pass()
         : new(TerminalKeyboardActionKind.SendText, text);
 
-    internal static string? ResolveKeypad(TerminalKeyboardKey key) => key switch
+    internal static string? ResolveKeypad(Key key) => key switch
     {
-        TerminalKeyboardKey.NumPad0 => "\u001bOp", TerminalKeyboardKey.NumPad1 => "\u001bOq",
-        TerminalKeyboardKey.NumPad2 => "\u001bOr", TerminalKeyboardKey.NumPad3 => "\u001bOs",
-        TerminalKeyboardKey.NumPad4 => "\u001bOt", TerminalKeyboardKey.NumPad5 => "\u001bOu",
-        TerminalKeyboardKey.NumPad6 => "\u001bOv", TerminalKeyboardKey.NumPad7 => "\u001bOw",
-        TerminalKeyboardKey.NumPad8 => "\u001bOx", TerminalKeyboardKey.NumPad9 => "\u001bOy",
-        TerminalKeyboardKey.Multiply => "\u001bOj", TerminalKeyboardKey.Add => "\u001bOk",
-        TerminalKeyboardKey.Separator => "\u001bOl", TerminalKeyboardKey.Subtract => "\u001bOm",
-        TerminalKeyboardKey.Decimal => "\u001bOn", TerminalKeyboardKey.Divide => "\u001bOo",
+        Key.NumPad0 => "\u001bOp", Key.NumPad1 => "\u001bOq",
+        Key.NumPad2 => "\u001bOr", Key.NumPad3 => "\u001bOs",
+        Key.NumPad4 => "\u001bOt", Key.NumPad5 => "\u001bOu",
+        Key.NumPad6 => "\u001bOv", Key.NumPad7 => "\u001bOw",
+        Key.NumPad8 => "\u001bOx", Key.NumPad9 => "\u001bOy",
+        Key.Multiply => "\u001bOj", Key.Add => "\u001bOk",
+        Key.Separator => "\u001bOl", Key.Subtract => "\u001bOm",
+        Key.Decimal => "\u001bOn", Key.Divide => "\u001bOo",
         _ => null
     };
 }

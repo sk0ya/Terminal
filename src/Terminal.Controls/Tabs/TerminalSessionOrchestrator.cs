@@ -8,18 +8,9 @@ internal sealed record TerminalSessionStartResult(
     Exception? CleanupError = null,
     Exception? PreviousCleanupError = null);
 
-internal enum TerminalSessionStopErrorKind
-{
-    None,
-    Callback,
-    ForceUnlock,
-    Dispose
-}
-
 internal sealed record TerminalSessionStopResult(
     bool Applied,
-    Exception? Error = null,
-    TerminalSessionStopErrorKind ErrorKind = TerminalSessionStopErrorKind.None);
+    Exception? Error = null);
 
 internal enum TerminalRecoveryStatus
 {
@@ -60,7 +51,6 @@ internal sealed class TerminalSessionOrchestrator
         TimeSpan initialOutputTimeout,
         TimeSpan idleOutputTimeout,
         int maxAutomaticAttempts,
-        Action prepareRestart,
         Func<Task> restart,
         Action? afterStallProbe = null)
     {
@@ -83,17 +73,13 @@ internal sealed class TerminalSessionOrchestrator
 
         return RecoverAsync(
             session,
-            isAutomatic: true,
             maxAutomaticAttempts,
-            prepareRestart,
             restart);
     }
 
     public async Task<TerminalRecoveryResult> RecoverAsync(
         ITerminalSession? session,
-        bool isAutomatic,
         int maxAutomaticAttempts,
-        Action prepareRestart,
         Func<Task> restart,
         Action? beforeRestartAdmission = null)
     {
@@ -109,15 +95,12 @@ internal sealed class TerminalSessionOrchestrator
 
         try
         {
-            if (isAutomatic)
+            if (AutoRecoveryAttempts >= maxAutomaticAttempts)
             {
-                if (AutoRecoveryAttempts >= maxAutomaticAttempts)
-                {
-                    return new(TerminalRecoveryStatus.LimitReached);
-                }
-
-                Interlocked.Increment(ref _autoRecoveryAttempts);
+                return new(TerminalRecoveryStatus.LimitReached);
             }
+
+            Interlocked.Increment(ref _autoRecoveryAttempts);
 
             _ = await Task.Run(() => session.TryForceUnlock());
             beforeRestartAdmission?.Invoke();
@@ -129,7 +112,6 @@ internal sealed class TerminalSessionOrchestrator
                     return new(TerminalRecoveryStatus.Ignored);
                 }
 
-                prepareRestart();
                 restartTask = restart();
             }
 
@@ -209,9 +191,6 @@ internal sealed class TerminalSessionOrchestrator
 
             ITerminalSession? session = _lifecycle.DetachCurrent();
             Exception? error = TryInvoke(session, unwireEvents);
-            TerminalSessionStopErrorKind errorKind = error is null
-                ? TerminalSessionStopErrorKind.None
-                : TerminalSessionStopErrorKind.Callback;
             try
             {
                 resetView();
@@ -219,7 +198,6 @@ internal sealed class TerminalSessionOrchestrator
             catch (Exception ex)
             {
                 error = Combine(error, ex);
-                errorKind = TerminalSessionStopErrorKind.Callback;
             }
 
             if (forceTerminate && session is not null)
@@ -231,18 +209,12 @@ internal sealed class TerminalSessionOrchestrator
                 catch (Exception ex)
                 {
                     error = Combine(error, ex);
-                    errorKind = TerminalSessionStopErrorKind.ForceUnlock;
                 }
             }
 
-            Exception? disposeError = await DisposeAsync(session);
-            error = Combine(error, disposeError);
-            if (disposeError is not null)
-            {
-                errorKind = TerminalSessionStopErrorKind.Dispose;
-            }
+            error = Combine(error, await DisposeAsync(session));
 
-            return new(true, error, errorKind);
+            return new(true, error);
         }
         finally
         {
@@ -288,7 +260,7 @@ internal sealed class TerminalSessionOrchestrator
         }
         catch (Exception ex)
         {
-            return new(false, ex, TerminalSessionStopErrorKind.Callback);
+            return new(false, ex);
         }
     }
 

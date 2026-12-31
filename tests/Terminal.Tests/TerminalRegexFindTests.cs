@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 using Terminal.Rendering;
 using Terminal.Tabs;
 
@@ -59,7 +61,7 @@ public sealed class TerminalRegexFindTests
     {
         Assert.Equal(
             TerminalFindKeyActionKind.ToggleRegex,
-            TerminalFindCoordinator.ResolveKey(TerminalFindKey.R, TerminalFindKeyModifiers.Alt).Kind);
-        Assert.False(TerminalFindCoordinator.ResolveKey(TerminalFindKey.R, TerminalFindKeyModifiers.None).Handled);
+            TerminalFindCoordinator.ResolveKey(Key.R, ModifierKeys.Alt).Kind);
+        Assert.False(TerminalFindCoordinator.ResolveKey(Key.R, ModifierKeys.None).Handled);
     }
 }

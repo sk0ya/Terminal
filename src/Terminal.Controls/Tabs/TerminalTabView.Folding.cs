@@ -24,20 +24,18 @@ public partial class TerminalTabView
 
     /// <summary>
     /// Folds the output of the command that owns <paramref name="bufferLine"/> (OSC 133 shell
-    /// integration), as far as it has scrolled into the scrollback. Returns false, with a status
-    /// message, when there is no finished command there or nothing of its output is off-screen yet.
+    /// integration), as far as it has scrolled into the scrollback. Returns false
+    /// when there is no finished command there or nothing of its output is off-screen yet.
     /// </summary>
     internal bool FoldCommandOutputAt(int bufferLine)
     {
         if (ResolveFoldRange(bufferLine) is not { } fold)
         {
-            SetStatus("Nothing to fold here: the command's output is still on the live screen.");
             return false;
         }
 
         _foldMarks.Add((_terminalBuffer.MarkAbsoluteLine(fold.Start), _terminalBuffer.MarkAbsoluteLine(fold.End)));
         OnFoldsChanged();
-        SetStatus($"Folded {fold.LineCount} lines.");
         return true;
     }
 

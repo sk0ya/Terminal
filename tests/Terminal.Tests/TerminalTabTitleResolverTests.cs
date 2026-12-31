@@ -1,4 +1,3 @@
-using Terminal.Settings;
 using Terminal.Tabs;
 
 namespace Terminal.Tests;
@@ -6,36 +5,11 @@ namespace Terminal.Tests;
 public sealed class TerminalTabTitleResolverTests
 {
     [Fact]
-    public void ResolvePrefersProfileDisplayNameForKnownProfiles()
-    {
-        TerminalProfileDefinition profile = new(
-            "pwsh",
-            "PowerShell 7",
-            "pwsh.exe -NoLogo",
-            "PowerShell");
-
-        string title = TerminalTabTitleResolver.Resolve(
-            terminalTitle: @"C:\Projects\Term3",
-            commandLine: "pwsh.exe -NoLogo",
-            profile);
-
-        Assert.Equal("PowerShell 7", title);
-    }
-
-    [Fact]
     public void ResolveUsesExecutableNameForCustomCommands()
     {
-        TerminalProfileDefinition profile = new(
-            "custom",
-            "Custom",
-            string.Empty,
-            "Custom",
-            IsCustom: true);
-
         string title = TerminalTabTitleResolver.Resolve(
             terminalTitle: @"C:\Projects\Term3",
-            commandLine: "\"C:\\Users\\koya\\AppData\\Local\\Programs\\claude\\claude.exe\"",
-            profile);
+            commandLine: "\"C:\\Users\\koya\\AppData\\Local\\Programs\\claude\\claude.exe\"");
 
         Assert.Equal("claude", title);
     }
@@ -43,17 +17,9 @@ public sealed class TerminalTabTitleResolverTests
     [Fact]
     public void ResolvePrefersMeaningfulDynamicTitleOverFallback()
     {
-        TerminalProfileDefinition profile = new(
-            "custom",
-            "Custom",
-            string.Empty,
-            "Custom",
-            IsCustom: true);
-
         string title = TerminalTabTitleResolver.Resolve(
             terminalTitle: "Claude Code - PowerShell 7",
-            commandLine: "pwsh.exe -NoLogo",
-            profile);
+            commandLine: "pwsh.exe -NoLogo");
 
         Assert.Equal("Claude Code", title);
     }
@@ -61,18 +27,20 @@ public sealed class TerminalTabTitleResolverTests
     [Fact]
     public void ResolveStripsAdministratorPrefixFromDynamicTitle()
     {
-        TerminalProfileDefinition profile = new(
-            "custom",
-            "Custom",
-            string.Empty,
-            "Custom",
-            IsCustom: true);
-
         string title = TerminalTabTitleResolver.Resolve(
             terminalTitle: "Administrator: Claude Code",
-            commandLine: "claude.exe",
-            profile);
+            commandLine: "claude.exe");
 
         Assert.Equal("Claude Code", title);
     }
+
+    [Theory]
+    [InlineData(" Terminal Title ", "tool.exe", "Terminal Title")]
+    [InlineData(" ", "tool.exe --run", "tool.exe --run")]
+    [InlineData(null, "C:\\a?b", "C--a-b")]
+    [InlineData(null, "   ", "terminal")]
+    public void TranscriptFileNameIsSafeAndFallsBackToTheCommand(string? title, string commandLine, string expected) =>
+        Assert.Equal(
+            $"20260708-091011-{expected}.txt",
+            TerminalTabTitleResolver.BuildTranscriptFileName(title, commandLine, new DateTime(2026, 7, 8, 9, 10, 11)));
 }

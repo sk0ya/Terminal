@@ -1,24 +1,6 @@
+using System.Windows.Input;
+
 namespace Terminal.Tabs;
-
-internal enum TerminalFindKey
-{
-    Other,
-    Escape,
-    Enter,
-    F3,
-    C,
-    R
-}
-
-[Flags]
-internal enum TerminalFindKeyModifiers
-{
-    None = 0,
-    Shift = 1,
-    Alt = 2,
-    Control = 4,
-    Windows = 8
-}
 
 internal enum TerminalFindKeyActionKind
 {
@@ -76,25 +58,25 @@ internal sealed class TerminalFindCoordinator
     };
 
     public static TerminalFindKeyAction ResolveKey(
-        TerminalFindKey key,
-        TerminalFindKeyModifiers modifiers)
+        Key key,
+        ModifierKeys modifiers)
     {
-        bool shift = (modifiers & TerminalFindKeyModifiers.Shift) != 0;
-        bool alt = (modifiers & TerminalFindKeyModifiers.Alt) != 0;
+        bool shift = (modifiers & ModifierKeys.Shift) != 0;
+        bool alt = (modifiers & ModifierKeys.Alt) != 0;
         return key switch
         {
-            TerminalFindKey.Escape => new(TerminalFindKeyActionKind.Close),
-            TerminalFindKey.Enter or TerminalFindKey.F3 =>
+            Key.Escape => new(TerminalFindKeyActionKind.Close),
+            Key.Enter or Key.F3 =>
                 new(TerminalFindKeyActionKind.Move, Forward: !shift),
-            TerminalFindKey.C when alt => new(TerminalFindKeyActionKind.ToggleCaseSensitivity),
-            TerminalFindKey.R when alt => new(TerminalFindKeyActionKind.ToggleRegex),
+            Key.C when alt => new(TerminalFindKeyActionKind.ToggleCaseSensitivity),
+            Key.R when alt => new(TerminalFindKeyActionKind.ToggleRegex),
             _ => default
         };
     }
 
     public static TerminalFindKeyAction ResolveWindowKey(
-        TerminalFindKey key,
-        TerminalFindKeyModifiers modifiers,
+        Key key,
+        ModifierKeys modifiers,
         bool isOpen)
     {
         if (!isOpen)
@@ -102,11 +84,11 @@ internal sealed class TerminalFindCoordinator
             return default;
         }
 
-        bool shift = (modifiers & TerminalFindKeyModifiers.Shift) != 0;
+        bool shift = (modifiers & ModifierKeys.Shift) != 0;
         return key switch
         {
-            TerminalFindKey.F3 => new(TerminalFindKeyActionKind.Move, Forward: !shift),
-            TerminalFindKey.Escape => new(TerminalFindKeyActionKind.Close),
+            Key.F3 => new(TerminalFindKeyActionKind.Move, Forward: !shift),
+            Key.Escape => new(TerminalFindKeyActionKind.Close),
             _ => default
         };
     }

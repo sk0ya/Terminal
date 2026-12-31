@@ -32,13 +32,4 @@ public sealed class TerminalCopyCommandOutputTests
             Assert.Null(view.FindCapturedOutputForLine(5));
         });
     }
-
-    [Theory]
-    [InlineData("ls", "a\r\nb", "Copied output of 'ls' (2 lines).")]
-    [InlineData(null, "a", "Copied command output (1 line).")]
-    [InlineData("true", "", "Copied output of 'true' (0 lines).")]
-    public void StatusDescribesWhatWasCopied(string? commandLine, string output, string expected)
-    {
-        Assert.Equal(expected, TerminalTabView.DescribeCopiedOutput(commandLine, output.Replace("\r\n", Environment.NewLine)));
-    }
 }

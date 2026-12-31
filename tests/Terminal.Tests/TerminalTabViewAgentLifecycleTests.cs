@@ -15,13 +15,13 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("cmd.exe /K");
             TerminalCommandResult noSession = AgentViewDriver.Await(view.RunCommandAsync("echo none"));
             Assert.False(noSession.Completed);
             Assert.Equal(-1, noSession.ExitCode);
 
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "cmd.exe /K");
+            AgentViewDriver.Attach(view, session);
             using var canceled = new CancellationTokenSource();
             canceled.Cancel();
 
@@ -36,9 +36,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("unknown-shell.exe");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "unknown-shell.exe");
+            AgentViewDriver.Attach(view, session);
 
             TerminalCommandResult result = AgentViewDriver.Await(view.RunCommandAsync("echo hello"));
 
@@ -53,9 +53,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("pwsh.exe");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "pwsh.exe");
+            AgentViewDriver.Attach(view, session);
             AgentViewDriver.SetShellIntegration(view, active: true);
 
             Task<TerminalCommandResult> command = view.RunCommandAsync("Write-Output hello");
@@ -80,9 +80,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("cmd.exe /K");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "cmd.exe /K");
+            AgentViewDriver.Attach(view, session);
 
             Task<TerminalCommandResult> command = view.RunCommandAsync("echo hello");
             Assert.Single(session.Writes);
@@ -109,9 +109,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("pwsh.exe");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "pwsh.exe");
+            AgentViewDriver.Attach(view, session);
             AgentViewDriver.SetShellIntegration(view, active: true);
 
             Task<TerminalCommandResult> first = view.RunCommandAsync("first");
@@ -133,9 +133,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("cmd.exe /K");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "cmd.exe /K");
+            AgentViewDriver.Attach(view, session);
             using var cancellation = new CancellationTokenSource();
             Task<TerminalCommandResult> command = view.RunCommandAsync("long-running", cancellation.Token);
             string marker = Regex.Match(session.Writes[0], @"__ASE_B_([0-9a-f]+)").Groups[1].Value;
@@ -155,9 +155,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("cmd.exe /K");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "cmd.exe /K");
+            AgentViewDriver.Attach(view, session);
             Task<TerminalCommandResult> first = view.RunCommandAsync("first");
             object firstExecution = AgentViewDriver.ActiveExecution(view)!;
             view.FeedOutputForTests("partial before replacement");
@@ -185,9 +185,9 @@ public sealed class TerminalTabViewAgentLifecycleTests
     {
         StaTestRunner.Run(() =>
         {
-            var view = new TerminalTabView();
+            var view = new TerminalTabView("cmd.exe /K");
             var session = new FakeAgentSession();
-            AgentViewDriver.Attach(view, session, "cmd.exe /K");
+            AgentViewDriver.Attach(view, session);
             AgentViewDriver.SetShellIntegration(view, active: true);
             Task<TerminalCommandResult> command = view.RunCommandAsync("slow");
             object execution = AgentViewDriver.ActiveExecution(view)!;
@@ -225,11 +225,10 @@ public sealed class TerminalTabViewAgentLifecycleTests
         private static readonly BindingFlags InstanceFlags =
             BindingFlags.Instance | BindingFlags.NonPublic;
         private static readonly FieldInfo OrchestratorField = Field("_sessionOrchestrator");
-        private static readonly FieldInfo LaunchField = Field("_launchState");
         private static readonly FieldInfo BufferField = Field("_terminalBuffer");
         private static readonly FieldInfo AgentCoordinatorField = Field("_agentCommands");
 
-        public static void Attach(TerminalTabView view, FakeAgentSession session, string commandLine)
+        public static void Attach(TerminalTabView view, FakeAgentSession session)
         {
             var orchestrator = (TerminalSessionOrchestrator)OrchestratorField.GetValue(view)!;
             TerminalSessionStartResult started = Await(orchestrator.StartAsync(
@@ -238,7 +237,6 @@ public sealed class TerminalTabViewAgentLifecycleTests
                 _ => { },
                 () => { }));
             Assert.True(started.Started);
-            ((TerminalLaunchCoordinator)LaunchField.GetValue(view)!).Activate(commandLine, Environment.CurrentDirectory);
         }
 
         public static void SetShellIntegration(TerminalTabView view, bool active)

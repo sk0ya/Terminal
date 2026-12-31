@@ -1,26 +1,6 @@
+using System.Windows.Input;
+
 namespace Terminal.Tabs;
-
-internal enum TerminalHistoryKey
-{
-    Other,
-    Escape,
-    Enter,
-    Up,
-    Down,
-    N,
-    P,
-    R
-}
-
-[Flags]
-internal enum TerminalHistoryKeyModifiers
-{
-    None = 0,
-    Control = 1,
-    Shift = 2,
-    Alt = 4,
-    Windows = 8
-}
 
 internal enum TerminalHistoryKeyActionKind
 {
@@ -221,19 +201,19 @@ internal sealed class TerminalHistoryCoordinator(int limit)
     }
 
     public static TerminalHistoryKeyAction ResolveKey(
-        TerminalHistoryKey key,
-        TerminalHistoryKeyModifiers modifiers)
+        Key key,
+        ModifierKeys modifiers)
     {
-        bool control = (modifiers & TerminalHistoryKeyModifiers.Control) != 0;
+        bool control = (modifiers & ModifierKeys.Control) != 0;
         return key switch
         {
-            TerminalHistoryKey.Escape => new(TerminalHistoryKeyActionKind.Close),
-            TerminalHistoryKey.Enter => new(TerminalHistoryKeyActionKind.Accept),
-            TerminalHistoryKey.Down => new(TerminalHistoryKeyActionKind.MoveSelection, 1),
-            TerminalHistoryKey.Up => new(TerminalHistoryKeyActionKind.MoveSelection, -1),
-            TerminalHistoryKey.N when control => new(TerminalHistoryKeyActionKind.MoveSelection, 1),
-            TerminalHistoryKey.P when control => new(TerminalHistoryKeyActionKind.MoveSelection, -1),
-            TerminalHistoryKey.R when control => new(TerminalHistoryKeyActionKind.MoveSelection, -1),
+            Key.Escape => new(TerminalHistoryKeyActionKind.Close),
+            Key.Enter => new(TerminalHistoryKeyActionKind.Accept),
+            Key.Down => new(TerminalHistoryKeyActionKind.MoveSelection, 1),
+            Key.Up => new(TerminalHistoryKeyActionKind.MoveSelection, -1),
+            Key.N when control => new(TerminalHistoryKeyActionKind.MoveSelection, 1),
+            Key.P when control => new(TerminalHistoryKeyActionKind.MoveSelection, -1),
+            Key.R when control => new(TerminalHistoryKeyActionKind.MoveSelection, -1),
             _ => default
         };
     }

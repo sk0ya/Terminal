@@ -8,7 +8,4 @@ public enum TerminalSessionKind
 public readonly record struct TerminalSessionCapabilities(
     TerminalSessionKind Kind,
     bool SupportsResize,
-    bool SupportsTerminalInput)
-{
-    public string DisplayName => "ConPTY";
-}
+    bool SupportsTerminalInput);
