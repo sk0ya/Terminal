@@ -120,30 +120,16 @@ internal sealed class TerminalCommandNavigationCoordinator
         _commands.Clear();
     }
 
+    /// <summary>The first prompt below <paramref name="promptLine"/>; <see cref="int.MaxValue"/> when it is the last one.</summary>
+    public int NextPromptLine(int promptLine) =>
+        _promptLines.Where(line => line > promptLine).DefaultIfEmpty(int.MaxValue).Min();
+
     public int? FindAdjacent(int currentTopLine, bool upward)
     {
-        if (upward)
-        {
-            for (int index = _promptLines.Count - 1; index >= 0; index--)
-            {
-                if (_promptLines[index] < currentTopLine)
-                {
-                    return _promptLines[index];
-                }
-            }
-
-            return null;
-        }
-
-        foreach (int line in _promptLines)
-        {
-            if (line > currentTopLine)
-            {
-                return line;
-            }
-        }
-
-        return null;
+        int index = upward
+            ? _promptLines.FindLastIndex(line => line < currentTopLine)
+            : _promptLines.FindIndex(line => line > currentTopLine);
+        return index < 0 ? null : _promptLines[index];
     }
 
     /// <summary>
@@ -154,17 +140,8 @@ internal sealed class TerminalCommandNavigationCoordinator
     /// has scrolled out above the top — while the command line is still visible there is
     /// nothing to recall, and an un-run prompt has no output to label.
     /// </summary>
-    public int? FindStickyCommandLine(int topLine)
-    {
-        int ownerIndex = FindOwnerIndex(topLine);
-        if (ownerIndex < 0)
-        {
-            return null;
-        }
-
-        TerminalCommandMark owner = _commands[ownerIndex];
-        return owner.Executed && owner.CommandLine < topLine ? owner.CommandLine : null;
-    }
+    public int? FindStickyCommandLine(int topLine) =>
+        FindOwner(topLine) is { Executed: true } owner && owner.CommandLine < topLine ? owner.CommandLine : null;
 
     /// <summary>The most recent command mark, or null before the first prompt.</summary>
     public TerminalCommandMark? LastCommand => _commands.Count > 0 ? _commands[^1] : null;
@@ -175,23 +152,16 @@ internal sealed class TerminalCommandNavigationCoordinator
     /// </summary>
     public TerminalCommandMark? FindOwner(int line)
     {
-        int ownerIndex = FindOwnerIndex(line);
-        return ownerIndex < 0 ? null : _commands[ownerIndex];
-    }
-
-    private int FindOwnerIndex(int line)
-    {
-        int ownerIndex = -1;
-        for (int index = 0; index < _commands.Count; index++)
+        TerminalCommandMark? owner = null;
+        foreach (TerminalCommandMark mark in _commands)
         {
-            int prompt = _commands[index].PromptLine;
-            if (prompt <= line && (ownerIndex < 0 || prompt >= _commands[ownerIndex].PromptLine))
+            if (mark.PromptLine <= line && (owner is null || mark.PromptLine >= owner.Value.PromptLine))
             {
-                ownerIndex = index;
+                owner = mark;
             }
         }
 
-        return ownerIndex;
+        return owner;
     }
 
     private void UpdateLastCommand(Func<TerminalCommandMark, TerminalCommandMark> update)

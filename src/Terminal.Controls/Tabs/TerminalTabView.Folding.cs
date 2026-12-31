@@ -60,25 +60,19 @@ public partial class TerminalTabView
             return null;
         }
 
-        int end = _terminalBuffer.ScrollbackLineCount;
-        foreach (int prompt in _commandNavigation.PromptLines)
-        {
-            if (prompt > owner.PromptLine && prompt < end)
-            {
-                end = prompt;
-            }
-        }
-
+        int end = Math.Min(_terminalBuffer.ScrollbackLineCount, _commandNavigation.NextPromptLine(owner.PromptLine));
         var fold = new TerminalFold(owner.CommandLine + 1, end);
         bool overlaps = _foldMap.Folds.Any(existing => fold.Start < existing.End && existing.Start < fold.End);
         return fold.LineCount >= 2 && !overlaps ? fold : null;
     }
 
-    private void UnfoldAtBufferLine(int bufferStart)
+    private bool UnfoldAtBufferLines(params int[] bufferStarts) =>
+        _foldMarks.RemoveAll(mark =>
+            _terminalBuffer.TryResolveMark(mark.Start, out int start) && bufferStarts.Contains(start)) > 0;
+
+    private void Unfold(TerminalFold fold)
     {
-        int removed = _foldMarks.RemoveAll(mark =>
-            _terminalBuffer.TryResolveMark(mark.Start, out int start) && start == bufferStart);
-        if (removed > 0)
+        if (UnfoldAtBufferLines(fold.Start))
         {
             OnFoldsChanged();
         }
@@ -89,12 +83,7 @@ public partial class TerminalTabView
         // The viewport normally keeps its distance from the bottom, so folding above it would slide
         // the text the user is looking at. Keep the top line where it is instead (unless following
         // live output, where the bottom is what matters).
-        int? topBufferLine = null;
-        if (!_viewportState.FollowOutput)
-        {
-            var (_, charHeight) = MeasureCharacterCell();
-            topBufferLine = DisplayToBufferLine((int)(TerminalScrollHost.VerticalOffset / Math.Max(charHeight, 1.0)));
-        }
+        int? topBufferLine = _viewportState.FollowOutput ? null : TopBufferLine;
 
         RequestDocumentRender(immediate: true);
         if (topBufferLine is { } line)
@@ -212,34 +201,22 @@ public partial class TerminalTabView
             return false;
         }
 
-        var opened = new List<int>();
-        foreach (TerminalFold fold in _foldMap.Folds)
-        {
-            string hidden = _terminalBuffer.GetPlainTextForAbsoluteLineRange(fold.Start, fold.End);
-            bool hit = _findState.Pattern is { } pattern
-                ? SafeIsMatch(pattern, hidden)
-                : hidden.Contains(_findState.Query, _findState.Comparison);
-            if (hit)
-            {
-                opened.Add(fold.Start);
-            }
-        }
-
-        if (opened.Count == 0)
+        int[] opened = _foldMap.Folds.Where(HidesMatch).Select(fold => fold.Start).ToArray();
+        if (opened.Length == 0)
         {
             return false;
         }
 
-        _foldMarks.RemoveAll(mark =>
-            _terminalBuffer.TryResolveMark(mark.Start, out int start) && opened.Contains(start));
+        UnfoldAtBufferLines(opened);
         PerformDocumentRender();
         return true;
 
-        static bool SafeIsMatch(System.Text.RegularExpressions.Regex pattern, string text)
+        bool HidesMatch(TerminalFold fold)
         {
+            string hidden = _terminalBuffer.GetPlainTextForAbsoluteLineRange(fold.Start, fold.End);
             try
             {
-                return pattern.IsMatch(text);
+                return _findState.Pattern?.IsMatch(hidden) ?? hidden.Contains(_findState.Query, _findState.Comparison);
             }
             catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
             {
@@ -270,7 +247,7 @@ public partial class TerminalTabView
             return false;
         }
 
-        UnfoldAtBufferLine(fold.Start);
+        Unfold(fold);
         e.Handled = true;
         return true;
     }
@@ -293,9 +270,9 @@ public partial class TerminalTabView
             }
         }
 
-        FoldCommandOutputMenuItem.Visibility = _contextMenuFoldLine is null ? Visibility.Collapsed : Visibility.Visible;
-        UnfoldMenuItem.Visibility = _contextMenuUnfold is null ? Visibility.Collapsed : Visibility.Visible;
-        UnfoldAllMenuItem.Visibility = _foldMarks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FoldCommandOutputMenuItem.Visibility = VisibleIf(_contextMenuFoldLine is not null);
+        UnfoldMenuItem.Visibility = VisibleIf(_contextMenuUnfold is not null);
+        UnfoldAllMenuItem.Visibility = VisibleIf(_foldMarks.Count > 0);
         return _contextMenuFoldLine is not null || _contextMenuUnfold is not null || _foldMarks.Count > 0;
     }
 
@@ -306,23 +283,23 @@ public partial class TerminalTabView
             FoldCommandOutputAt(line);
         }
 
-        FocusTerminalInput();
+        FocusTerminal();
     }
 
     private void UnfoldMenuItem_Click(object sender, RoutedEventArgs e)
     {
         if (_contextMenuUnfold is { } fold)
         {
-            UnfoldAtBufferLine(fold.Start);
+            Unfold(fold);
         }
 
-        FocusTerminalInput();
+        FocusTerminal();
     }
 
     private void UnfoldAllMenuItem_Click(object sender, RoutedEventArgs e)
     {
         UnfoldAll();
-        FocusTerminalInput();
+        FocusTerminal();
     }
 
     /// <summary>The current display/buffer mapping; test seam.</summary>

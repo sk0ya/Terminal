@@ -37,6 +37,7 @@ public sealed class TerminalViewportSizingTests
         Size viewport = TerminalViewportSizing.ResolveScrollViewerViewportSize(
             new Size(783, 542),
             new Size(800, 560),
+            new Size(800, 560),
             new Thickness(0));
 
         Assert.Equal(783, viewport.Width);
@@ -49,6 +50,7 @@ public sealed class TerminalViewportSizingTests
         Size viewport = TerminalViewportSizing.ResolveScrollViewerViewportSize(
             new Size(783, 542),
             new Size(800, 560),
+            new Size(800, 560),
             new Thickness(10, 4, 12, 6));
 
         Assert.Equal(761, viewport.Width);
@@ -60,6 +62,7 @@ public sealed class TerminalViewportSizingTests
     {
         Size viewport = TerminalViewportSizing.ResolveScrollViewerViewportSize(
             new Size(0, double.NaN),
+            new Size(800, 560),
             new Size(800, 560),
             new Thickness(10, 4, 12, 6));
 

@@ -47,7 +47,7 @@ public partial class TerminalTabView
     public void SetFont(string? fontFamilyName, double fontSize)
     {
         ApplyTerminalFontFamily(fontFamilyName);
-        ApplyTerminalFontSize(fontSize);
+        ApplyTerminalFontSize(fontSize); // 描き直しと桁数の見直しもここで
     }
 
     public void SetFontLigaturesEnabled(bool enabled)
@@ -57,9 +57,11 @@ public partial class TerminalTabView
 
     private void FindTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        TerminalFindKeyAction action = TerminalFindCoordinator.ResolveKey(
-            GetEffectiveKey(e),
-            Keyboard.Modifiers);
+        RunFindKey(e, TerminalFindCoordinator.ResolveKey(GetEffectiveKey(e), Keyboard.Modifiers));
+    }
+
+    private void RunFindKey(KeyEventArgs e, TerminalFindKeyAction action)
+    {
         switch (action.Kind)
         {
             case TerminalFindKeyActionKind.Close:
@@ -118,21 +120,7 @@ public partial class TerminalTabView
 
         // Only while the find panel has the keyboard: with the panel left open and focus back in
         // the terminal, Esc and F3 belong to the shell or the app (vim, PSReadLine).
-        TerminalFindKeyAction findAction = TerminalFindCoordinator.ResolveWindowKey(
-            key,
-            modifiers,
-            IsFindPanelFocused());
-        switch (findAction.Kind)
-        {
-            case TerminalFindKeyActionKind.Move:
-                MoveFind(findAction.Forward);
-                break;
-            case TerminalFindKeyActionKind.Close:
-                CloseFindPanel();
-                break;
-        }
-
-        e.Handled |= findAction.Handled;
+        RunFindKey(e, TerminalFindCoordinator.ResolveWindowKey(key, modifiers, IsFindPanelFocused()));
     }
 
     private bool TryRunWorkbenchShortcut(Key key, ModifierKeys modifiers)
@@ -181,16 +169,11 @@ public partial class TerminalTabView
     private void ApplyTerminalFontFamily(string? fontFamilyName)
     {
         string normalized = TerminalFontCatalog.NormalizeFontFamilyName(fontFamilyName);
-        if (!string.Equals(FontFamilyName, normalized, StringComparison.Ordinal))
+        if (FontFamilyName != normalized)
         {
             FontFamilyName = normalized;
-            FontFamily fontFamily = TerminalFontCatalog.CreateFontFamily(normalized);
-            TerminalOutput.FontFamily = fontFamily;
-            TerminalInputProxy.FontFamily = fontFamily;
+            TerminalOutput.FontFamily = TerminalInputProxy.FontFamily = TerminalFontCatalog.CreateFontFamily(normalized);
         }
-
-        RequestDocumentRender(immediate: true);
-        QueueTerminalViewportSizeUpdate();
     }
 
     public void SetColorTheme(TerminalColorTheme theme)
@@ -201,14 +184,12 @@ public partial class TerminalTabView
         _terminalBuffer.ApplyColorTheme(theme);
         Brush background = CreateFrozenBrush(theme.Background);
         Brush foreground = CreateFrozenBrush(theme.Foreground);
-        Brush selectionBackground = CreateFrozenBrush(theme.SelectionBackground);
-
         TerminalHostBorder.Background = background;
         TerminalViewportHost.Background = background;
         TerminalScrollHost.Background = background;
         TerminalOutput.Background = background;
         TerminalOutput.Foreground = foreground;
-        TerminalOutput.SelectionBackground = selectionBackground;
+        TerminalOutput.SelectionBackground = CreateFrozenBrush(theme.SelectionBackground);
         TerminalInputProxy.Foreground = foreground;
 
         ApplyHistoryPopupTheme(theme);
@@ -238,20 +219,16 @@ public partial class TerminalTabView
         Resources["HistoryPopupForegroundBrush"] = CreateFrozenBrush(theme.Foreground);
         Resources["HistoryPopupAccentBrush"] = CreateFrozenBrush(accent);
         Resources["HistoryPopupSelectionBrush"] = CreateFrozenBrush(selection);
-        Resources["HistoryPopupCountBrush"] = CreateFrozenBrush(WithAlpha(theme.Foreground, 0x99));
+        Resources["HistoryPopupCountBrush"] = CreateFrozenBrush(Color.FromArgb(0x99, theme.Foreground.R, theme.Foreground.G, theme.Foreground.B));
     }
 
     private static Color Blend(Color from, Color to, double amount)
     {
-        amount = Math.Clamp(amount, 0.0, 1.0);
         return Color.FromRgb(
             (byte)Math.Round(from.R + ((to.R - from.R) * amount)),
             (byte)Math.Round(from.G + ((to.G - from.G) * amount)),
             (byte)Math.Round(from.B + ((to.B - from.B) * amount)));
     }
-
-    private static Color WithAlpha(Color color, byte alpha)
-        => Color.FromArgb(alpha, color.R, color.G, color.B);
 
     /// <summary>Whether the find panel is open and has keyboard focus (its content lives in the popup's own tree).</summary>
     internal bool IsFindPanelFocused() =>
@@ -283,10 +260,7 @@ public partial class TerminalTabView
         UpdateScrollMarkers();
         TerminalOutput.ClearSelection();
         FindCountText.Text = "Type to search";
-        if (_session is not null)
-        {
-            FocusTerminalInput();
-        }
+        FocusTerminal();
     }
 
     private IReadOnlyList<TerminalMatch> FindSurfaceMatches()
@@ -342,10 +316,7 @@ public partial class TerminalTabView
     /// </summary>
     /// <param name="query">検索文字列。空・空白なら空配列を返す。</param>
     /// <param name="caseSensitive">大文字小文字を区別するか。</param>
-    public IReadOnlyList<TerminalMatch> FindMatches(string query, bool caseSensitive) =>
-        string.IsNullOrWhiteSpace(query)
-            ? []
-            : CurrentSurface.FindMatches(query, caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    public IReadOnlyList<TerminalMatch> FindMatches(string query, bool caseSensitive) => FindMatches(query, caseSensitive, useRegex: false);
 
     /// <summary>
     /// <see cref="FindMatches(string, bool)"/> の正規表現対応版。<paramref name="useRegex"/> が true なら
@@ -354,18 +325,19 @@ public partial class TerminalTabView
     /// </summary>
     public IReadOnlyList<TerminalMatch> FindMatches(string query, bool caseSensitive, bool useRegex)
     {
+        if (useRegex ? string.IsNullOrEmpty(query) : string.IsNullOrWhiteSpace(query))
+        {
+            return [];
+        }
+
         if (!useRegex)
         {
-            return FindMatches(query, caseSensitive);
+            return CurrentSurface.FindMatches(query, caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
         }
 
-        if (string.IsNullOrEmpty(query) ||
-            Terminal.Rendering.TerminalSelectionSearchModel.TryCreatePattern(query, caseSensitive, out _) is not { } pattern)
-        {
-            return Array.Empty<TerminalMatch>();
-        }
-
-        return CurrentSurface.FindMatches(pattern);
+        return Terminal.Rendering.TerminalSelectionSearchModel.TryCreatePattern(query, caseSensitive, out _) is { } pattern
+            ? CurrentSurface.FindMatches(pattern)
+            : [];
     }
 
     /// <summary>
@@ -385,13 +357,11 @@ public partial class TerminalTabView
             return;
         }
 
-        if (!UpdateFindCriteria())
+        if (UpdateFindCriteria())
         {
-            FindCountText.Text = _findState.PositionText;
-            return;
+            _findState.Refresh(FindSurfaceMatches(), reseek: false);
         }
 
-        _findState.RefreshAfterOutputChange(FindSurfaceMatches());
         FindCountText.Text = _findState.PositionText;
         UpdateScrollMarkers();
     }
@@ -399,31 +369,16 @@ public partial class TerminalTabView
     private void OpenHistoryPanel()
     {
         CloseFindPanel();
-        EnsureHistorySeeded();
+        // The shell reports its exact HistorySavePath via OSC 633;P when shell integration is active;
+        // that is authoritative (handles custom paths). Otherwise only guess for PowerShell shells,
+        // probing the known defaults.
+        _historyState.SeedOnce(() => TerminalHistorySeedResolver.ResolvePath(
+            _shellHistoryPath, CommandLine, File.Exists, PSReadLineHistory.FindDefaultHistoryPath) is { } path
+                ? PSReadLineHistory.Read(path)
+                : []);
         HistorySearchBox.Clear();
         HistoryPopup.IsOpen = true;
         UpdateHistoryResults();
-    }
-
-    private void EnsureHistorySeeded()
-    {
-        _historyState.SeedOnce(() =>
-        {
-            string? path = ResolvePSReadLineHistoryPath();
-            return path is null ? [] : PSReadLineHistory.Read(path);
-        });
-    }
-
-    private string? ResolvePSReadLineHistoryPath()
-    {
-        // The shell reports its exact HistorySavePath via OSC 633;P when shell
-        // integration is active; that is authoritative (handles custom paths).
-        // Otherwise only guess for PowerShell shells, probing the known defaults.
-        return TerminalHistorySeedResolver.ResolvePath(
-            _shellHistoryPath,
-            CommandLine,
-            File.Exists,
-            PSReadLineHistory.FindDefaultHistoryPath);
     }
 
     private void CloseHistoryPanel()
@@ -435,10 +390,7 @@ public partial class TerminalTabView
 
         HistoryPopup.IsOpen = false;
         HistoryResults.Items.Clear();
-        if (_session is not null)
-        {
-            FocusTerminalInput();
-        }
+        FocusTerminal();
     }
 
     private void HistoryPopup_Opened(object sender, EventArgs e)
@@ -455,10 +407,7 @@ public partial class TerminalTabView
         HistoryResults.Items.Clear();
         foreach (TerminalHistoryResult result in _historyState.Results)
         {
-            HistoryResults.Items.Add(BuildHistoryItem(
-                result.Command,
-                result.Display,
-                result.MatchedIndices));
+            HistoryResults.Items.Add(BuildHistoryItem(result));
         }
 
         HistoryResults.SelectedIndex = _historyState.SelectedIndex;
@@ -470,23 +419,17 @@ public partial class TerminalTabView
         HistoryCountText.Text = _historyState.CountText;
     }
 
-    private TextBlock BuildHistoryItem(string command, string display, IReadOnlyList<int> matchedIndices)
+    private TextBlock BuildHistoryItem(TerminalHistoryResult result)
     {
         var block = new TextBlock
         {
-            Tag = command,
+            Tag = result.Command,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
 
-        if (matchedIndices.Count == 0)
-        {
-            block.Inlines.Add(new Run(display));
-            return block;
-        }
-
         Brush highlight = TryFindResource("HistoryPopupAccentBrush") as Brush ?? Brushes.Orange;
         foreach (TerminalHistoryDisplaySegment segment in
-                 TerminalHistoryCoordinator.BuildDisplaySegments(display, matchedIndices))
+                 TerminalHistoryCoordinator.BuildDisplaySegments(result.Display, result.MatchedIndices))
         {
             var run = new Run(segment.Text);
             if (segment.Highlighted)
@@ -511,9 +454,7 @@ public partial class TerminalTabView
 
     private void HistorySearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        TerminalHistoryKeyAction action = TerminalHistoryCoordinator.ResolveKey(
-            e.Key,
-            Keyboard.Modifiers);
+        TerminalHistoryKeyAction action = TerminalHistoryCoordinator.ResolveKey(e.Key, Keyboard.Modifiers);
         switch (action.Kind)
         {
             case TerminalHistoryKeyActionKind.Close:
@@ -551,15 +492,12 @@ public partial class TerminalTabView
     private void AcceptHistorySelection()
     {
         _historyState.SelectIndex(HistoryResults.SelectedIndex);
-        string? command = _historyState.AcceptSelection();
-        if (command is null)
+        if (_historyState.AcceptSelection() is { } command)
         {
-            return;
+            CloseHistoryPanel();
+            // Insert into the shell's input line only; the user reviews and submits.
+            SendTerminalInput(command);
         }
-
-        CloseHistoryPanel();
-        // Insert into the shell's input line only; the user reviews and submits.
-        SendTerminalInput(command);
     }
 
     private void SaveTranscript()

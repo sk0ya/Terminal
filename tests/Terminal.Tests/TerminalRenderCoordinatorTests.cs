@@ -83,20 +83,4 @@ public sealed class TerminalRenderCoordinatorTests
         Assert.False(coordinator.IsRendering);
         Assert.True(coordinator.TryBeginRender());
     }
-
-    [Fact]
-    public void WatchdogArmDisarmAndTickAreSingleOwnerDecisions()
-    {
-        var coordinator = new TerminalRenderCoordinator();
-
-        Assert.True(coordinator.ArmWatchdog());
-        Assert.False(coordinator.ArmWatchdog());
-        Assert.True(coordinator.ConsumeWatchdogTick());
-        Assert.False(coordinator.ConsumeWatchdogTick());
-        Assert.False(coordinator.DisarmWatchdog());
-
-        Assert.True(coordinator.ArmWatchdog());
-        Assert.True(coordinator.DisarmWatchdog());
-        Assert.False(coordinator.IsWatchdogArmed);
-    }
 }

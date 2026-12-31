@@ -23,13 +23,11 @@ public partial class TerminalTabView : UserControl
 
     private static readonly TimeSpan InitialOutputTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan IdleOutputTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan CursorBlinkInterval = TimeSpan.FromMilliseconds(530);
     private static readonly TimeSpan MinDocumentRenderInterval = TimeSpan.FromMilliseconds(16);
     private const int MaxOutputBatchCharacters = 64 * 1024;
     private bool _renderDeferredWhileHidden;
     private bool _surfaceSyncedWhileHidden;
     private bool _renderHiddenForTests;
-    private static readonly TimeSpan SynchronizedUpdateRenderTimeout = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan ExitOutputDrainInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan CloseShutdownTimeout = TimeSpan.FromSeconds(2);
     private const int ExitOutputDrainPasses = 3;
@@ -42,24 +40,22 @@ public partial class TerminalTabView : UserControl
     private readonly TerminalKeyboardCoordinator _keyboardState = new();
     private readonly TerminalMouseCoordinator _mouseState = new();
     private (string Family, double Size, double CellWidth) _inputProxyFontKey;
-    private readonly TerminalClipboardCoordinator _clipboardState = new();
     private ITerminalSession? _session => _sessionOrchestrator.Current;
     private AnsiTerminalBuffer _terminalBuffer = new(120, 30);
-    private readonly DispatcherTimer _sessionWatchdog = new(DispatcherPriority.Background);
-    private readonly DispatcherTimer _cursorBlinkTimer = new(DispatcherPriority.Background);
+    private readonly DispatcherTimer _sessionWatchdog = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _cursorBlinkTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(530) };
     private readonly DispatcherTimer _renderThrottleTimer = new(DispatcherPriority.Background);
-    // Normal, not Background: a busy UI (streaming output, other panes) starved the tick well past the
-    // timeout, so a frame whose end never arrived stayed off screen for longer than 250ms.
     // 大きさの変化が止まったら、後回しにした履歴の折り返し直しを済ませる。
     private readonly DispatcherTimer _historyReflowTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
-    private readonly DispatcherTimer _synchronizedUpdateWatchdogTimer = new(DispatcherPriority.Normal);
+    // Normal, not Background: a busy UI (streaming output, other panes) starved the tick well past the
+    // timeout, so a frame whose end never arrived stayed off screen for longer than 250ms.
+    private readonly DispatcherTimer _synchronizedUpdateWatchdogTimer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer _toastDismissTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _commandOutputSettleTimer = new(DispatcherPriority.Background) { Interval = TerminalCommandOutputCoordinator.SettleDelay };
     private readonly TerminalCommandOutputCoordinator _commandOutput = new();
     private System.Windows.Controls.Primitives.Popup? _toastPopup;
     private readonly TerminalOutputBatchCoordinator _outputBatch = new();
     private readonly TerminalRenderCoordinator _renderCoordinator = new();
-    private bool _isRenderingTerminal => _renderCoordinator.IsRendering;
     private readonly TerminalViewportCoordinator _viewportState = new(AutoFollowThreshold);
     private bool _cursorBlinkVisible = true;
     private readonly TerminalImeInputCoordinator _imeInput = new();
@@ -81,7 +77,7 @@ public partial class TerminalTabView : UserControl
 
     // Number of items the right-click menu ships with from XAML (Copy / Paste). Host-provided
     // items are appended past this index and removed before each opening so they don't accumulate.
-    private int _builtinContextMenuItemCount = -1;
+    private int _builtinContextMenuItemCount;
 
     public event EventHandler<string>? HeaderTitleChanged;
 
@@ -231,20 +227,17 @@ public partial class TerminalTabView : UserControl
         SetColorTheme(ColorTheme);
         UpdateWindowTitle();
 
-        _sessionWatchdog.Interval = TimeSpan.FromSeconds(1);
         _sessionWatchdog.Tick += SessionWatchdog_Tick;
         _sessionWatchdog.Start();
 
-        _cursorBlinkTimer.Interval = CursorBlinkInterval;
         _cursorBlinkTimer.Tick += CursorBlinkTimer_Tick;
         _cursorBlinkTimer.Start();
 
         _renderThrottleTimer.Tick += RenderThrottleTimer_Tick;
-        _synchronizedUpdateWatchdogTimer.Interval = SynchronizedUpdateRenderTimeout;
         _synchronizedUpdateWatchdogTimer.Tick += SynchronizedUpdateWatchdogTimer_Tick;
-        _toastDismissTimer.Tick += ToastDismissTimer_Tick;
+        _toastDismissTimer.Tick += (_, _) => CloseToast();
         _historyReflowTimer.Tick += (_, _) => CompleteHistoryReflow();
-        _commandOutputSettleTimer.Tick += CommandOutputSettleTimer_Tick;
+        _commandOutputSettleTimer.Tick += (_, _) => SettleCommandOutput();
 
         TerminalOutput.HyperlinkActivated += (_, e) => OpenHyperlink(e);
         TerminalOutput.HyperlinkDragStarting += (_, e) => HyperlinkDragStarting?.Invoke(this, e);
@@ -300,7 +293,7 @@ public partial class TerminalTabView : UserControl
         _sessionWatchdog.Stop();
         _cursorBlinkTimer.Stop();
         _renderThrottleTimer.Stop();
-        StopSynchronizedUpdateWatchdog();
+        _synchronizedUpdateWatchdogTimer.Stop();
         _toastDismissTimer.Stop();
         _commandOutputSettleTimer.Stop();
         _toastPopup = null;
@@ -329,10 +322,7 @@ public partial class TerminalTabView : UserControl
 
         try
         {
-            Process.Start(new ProcessStartInfo(e.Target)
-            {
-                UseShellExecute = true
-            });
+            Process.Start(new ProcessStartInfo(e.Target) { UseShellExecute = true });
             return true;
         }
         catch (Exception)
@@ -356,7 +346,7 @@ public partial class TerminalTabView : UserControl
 
         if (e.ChangedButton == MouseButton.Right)
         {
-            FocusTerminalInput();
+            FocusTerminal();
             return;
         }
 
@@ -378,7 +368,7 @@ public partial class TerminalTabView : UserControl
         if (TrySendMouseButtonEvent(e, pressed: true))
         {
             TryCaptureTerminalMouse();
-            FocusTerminalInput();
+            FocusTerminal();
             e.Handled = true;
             return;
         }
@@ -402,7 +392,7 @@ public partial class TerminalTabView : UserControl
             if (!TerminalOutput.HasSelection && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 PasteFromClipboard();
-                FocusTerminalInput();
+                FocusTerminal();
                 e.Handled = true;
             }
 
@@ -422,15 +412,11 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        FocusTerminalInput();
+        FocusTerminal();
         CompletePromptClick(e);
 
-        bool handled = TrySendMouseButtonEvent(e, pressed: false);
+        e.Handled |= TrySendMouseButtonEvent(e, pressed: false);
         ReleaseTerminalMouseCapture(force: false);
-        if (handled)
-        {
-            e.Handled = true;
-        }
     }
 
     private void TerminalOutput_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -441,8 +427,7 @@ public partial class TerminalTabView : UserControl
         }
 
         // Ctrl held over a link (or dragging an armed one out): let the surface underline / drag it.
-        if (TerminalOutput.HasPendingLink ||
-            (Keyboard.Modifiers & ModifierKeys.Control) != 0 && TerminalOutput.HasHyperlinkAt(e.GetPosition(TerminalOutput)))
+        if (TerminalOutput.HasPendingLink || IsCtrlOverHyperlink(e))
         {
             return;
         }
@@ -466,9 +451,7 @@ public partial class TerminalTabView : UserControl
         bool hasFoldItems = PrepareFoldMenuItems(point);
         CopySelectionMenuItem.IsEnabled = hasSelection;
         PasteMenuItem.IsEnabled = CanPasteFromClipboard();
-        CopyCommandOutputMenuItem.Visibility = _contextMenuCommandOutput is not null
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        CopyCommandOutputMenuItem.Visibility = VisibleIf(_contextMenuCommandOutput is not null);
         if (!hasSelection && _contextMenuCommandOutput is null && !hasFoldItems)
         {
             e.Handled = true;
@@ -483,8 +466,7 @@ public partial class TerminalTabView : UserControl
     private void RebuildHostContextMenuItems()
     {
         if (ContextMenuBuilding is not { } handler
-            || TerminalOutput.ContextMenu is not { } menu
-            || _builtinContextMenuItemCount < 0)
+            || TerminalOutput.ContextMenu is not { } menu)
         {
             return;
         }
@@ -493,32 +475,29 @@ public partial class TerminalTabView : UserControl
             menu.Items.RemoveAt(i);
 
         // Host items act on the selection; a menu opened only for a command's output has none.
-        if (!HasSelection)
+        if (HasSelection)
         {
-            return;
+            handler(this, new TerminalContextMenuBuildingEventArgs(SelectedText, true, menu));
         }
-
-        handler(this, new TerminalContextMenuBuildingEventArgs(SelectedText, HasSelection, menu));
     }
 
     private void CopySelectionMenuItem_Click(object sender, RoutedEventArgs e)
     {
         CopySelectionToClipboard();
-        FocusTerminalInput();
+        FocusTerminal();
     }
 
     private void PasteMenuItem_Click(object sender, RoutedEventArgs e)
     {
         PasteFromClipboard();
-        FocusTerminalInput();
+        FocusTerminal();
     }
 
-    private bool IsCtrlOnHyperlink(MouseButtonEventArgs e)
-    {
-        return e.ChangedButton == MouseButton.Left &&
-            (Keyboard.Modifiers & ModifierKeys.Control) != 0 &&
-            TerminalOutput.HasHyperlinkAt(e.GetPosition(TerminalOutput));
-    }
+    private bool IsCtrlOnHyperlink(MouseButtonEventArgs e) =>
+        e.ChangedButton == MouseButton.Left && IsCtrlOverHyperlink(e);
+
+    private bool IsCtrlOverHyperlink(MouseEventArgs e) =>
+        (Keyboard.Modifiers & ModifierKeys.Control) != 0 && TerminalOutput.HasHyperlinkAt(e.GetPosition(TerminalOutput));
 
     private static bool ShouldStartLocalMouseSelection(MouseButtonEventArgs e)
     {
@@ -548,18 +527,16 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalOutput_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        FocusTerminalInput();
+        FocusTerminal();
         UpdateTerminalFocusState(focused: true);
     }
 
     private void TerminalOutput_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (TerminalInputProxy.IsKeyboardFocusWithin)
+        if (!TerminalInputProxy.IsKeyboardFocusWithin)
         {
-            return;
+            UpdateTerminalFocusState(focused: false);
         }
-
-        UpdateTerminalFocusState(focused: false);
     }
 
     private void TerminalInputProxy_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -625,19 +602,8 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void TerminalOutput_PreviewTextInput(object sender, TextCompositionEventArgs e)
-    {
-        if (string.IsNullOrEmpty(e.Text))
-        {
-            e.Handled = SendAltSystemText(e.SystemText);
-            return;
-        }
-
-        if (SendTerminalText(e.Text, prefixAltIfNeeded: true))
-        {
-            e.Handled = true;
-        }
-    }
+    private void TerminalOutput_PreviewTextInput(object sender, TextCompositionEventArgs e) =>
+        e.Handled = SendTypedText(e);
 
     /// <summary>
     /// Alt+letter arrives as WM_SYSCHAR: an empty <see cref="TextCompositionEventArgs.Text"/> with the
@@ -654,47 +620,28 @@ public partial class TerminalTabView : UserControl
     /// </remarks>
     private void TerminalInputProxy_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (IsCopyModeActive)
+        if (IsCopyModeActive || !HasPendingProxyText())
         {
-            e.Handled = true;
-            return;
+            e.Handled = IsCopyModeActive || SendTypedText(e);
         }
-
-        if (HasPendingProxyText())
-        {
-            return;
-        }
-
-        e.Handled = string.IsNullOrEmpty(e.Text)
-            ? SendAltSystemText(e.SystemText)
-            : SendTerminalText(e.Text, prefixAltIfNeeded: true);
     }
+
+    private bool SendTypedText(TextCompositionEventArgs e) =>
+        string.IsNullOrEmpty(e.Text) ? SendAltSystemText(e.SystemText) : SendTerminalText(e.Text);
 
     /// <summary>
     /// System text only exists while Alt is held, so the meta prefix does not depend on reading the
     /// live modifier state (which can already have changed by the time the event is dispatched).
     /// </summary>
-    private bool SendAltSystemText(string? systemText)
-    {
-        if (string.IsNullOrEmpty(systemText))
-        {
-            return false;
-        }
+    private bool SendAltSystemText(string? systemText) =>
+        !string.IsNullOrEmpty(systemText) &&
+        SendUserInput(_terminalBuffer.AltSendsEscape ? $"\u001b{systemText}" : systemText);
 
-        return SendUserInput(_terminalBuffer.AltSendsEscape ? $"\u001b{systemText}" : systemText);
-    }
+    private void TerminalOutput_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        e.Handled = ExecuteKeyboardAction(_keyboardState.Resolve(BuildKeyboardRequest(e, TerminalKeyboardSource.Output)), e);
 
-    private void TerminalOutput_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        TerminalKeyboardAction action = _keyboardState.Resolve(BuildKeyboardRequest(e, TerminalKeyboardSource.Output));
-        e.Handled = ExecuteKeyboardAction(action, e);
-    }
-
-    private void TerminalInputProxy_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        TerminalKeyboardAction action = _keyboardState.Resolve(BuildKeyboardRequest(e, TerminalKeyboardSource.Proxy));
-        e.Handled = ExecuteKeyboardAction(action, e);
-    }
+    private void TerminalInputProxy_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        e.Handled = ExecuteKeyboardAction(_keyboardState.Resolve(BuildKeyboardRequest(e, TerminalKeyboardSource.Proxy)), e);
 
     private TerminalKeyboardRequest BuildKeyboardRequest(KeyEventArgs e, TerminalKeyboardSource source)
     {
@@ -757,48 +704,43 @@ public partial class TerminalTabView : UserControl
 
     private bool ExecuteKeyboardAction(TerminalKeyboardAction action, KeyEventArgs e)
     {
-        bool hasDeferredFallback = action.Kind is TerminalKeyboardActionKind.ScrollPreviousCommand or
-            TerminalKeyboardActionKind.ScrollNextCommand;
-        if (action.FlushProxyFirst && !hasDeferredFallback)
-        {
-            _ = FlushInputProxyText();
-        }
-
-        return action.Kind switch
-        {
-            TerminalKeyboardActionKind.Copy => Execute(() => _ = CopySelectionToClipboard()),
-            TerminalKeyboardActionKind.Paste => Execute(PasteFromClipboard),
-            TerminalKeyboardActionKind.ScrollPreviousCommand => ExecuteScrollAction(action, upward: true),
-            TerminalKeyboardActionKind.ScrollNextCommand => ExecuteScrollAction(action, upward: false),
-            TerminalKeyboardActionKind.OpenHistory => Execute(OpenHistoryPanel),
-            TerminalKeyboardActionKind.OpenFind => Execute(OpenFindPanel),
-            TerminalKeyboardActionKind.LocalSelection => TerminalOutput.MoveKeyboardCursor(GetEffectiveKey(e), extend: true),
-            TerminalKeyboardActionKind.QueueProxyFlush => Execute(QueuePendingProxyTextFlushAfterImeConfirm, handled: false),
-            TerminalKeyboardActionKind.Interrupt => Execute(SendInterrupt),
-            TerminalKeyboardActionKind.SendText => action.Text is not null && SendUserInput(action.Text),
-            _ => false
-        };
-    }
-
-    private bool ExecuteScrollAction(TerminalKeyboardAction action, bool upward)
-    {
-        if (TryScrollToAdjacentCommandLine(upward))
+        bool scrollsUp = action.Kind == TerminalKeyboardActionKind.ScrollPreviousCommand;
+        if ((scrollsUp || action.Kind == TerminalKeyboardActionKind.ScrollNextCommand) && TryScrollToAdjacentCommandLine(scrollsUp))
         {
             return true;
         }
 
         if (action.FlushProxyFirst)
         {
-            _ = FlushInputProxyText();
+            FlushInputProxyText();
         }
 
-        return action.Text is not null && SendUserInput(action.Text);
-    }
-
-    private static bool Execute(Action action, bool handled = true)
-    {
-        action();
-        return handled;
+        switch (action.Kind)
+        {
+            case TerminalKeyboardActionKind.Copy:
+                CopySelectionToClipboard();
+                return true;
+            case TerminalKeyboardActionKind.Paste:
+                PasteFromClipboard();
+                return true;
+            case TerminalKeyboardActionKind.OpenHistory:
+                OpenHistoryPanel();
+                return true;
+            case TerminalKeyboardActionKind.OpenFind:
+                OpenFindPanel();
+                return true;
+            case TerminalKeyboardActionKind.LocalSelection:
+                return TerminalOutput.MoveKeyboardCursor(GetEffectiveKey(e), extend: true);
+            case TerminalKeyboardActionKind.QueueProxyFlush:
+                QueuePendingProxyTextFlushAfterImeConfirm();
+                return false;
+            case TerminalKeyboardActionKind.Interrupt:
+                SendInterrupt();
+                return true;
+            default:
+                // A command jump with no command to go to sends its key on, as a plain SendText does.
+                return action.Text is not null && SendUserInput(action.Text);
+        }
     }
 
     private bool IsImeInputInProgress(KeyEventArgs e) =>
@@ -881,31 +823,42 @@ public partial class TerminalTabView : UserControl
     /// </summary>
     private void SyncSessionSize()
     {
-        if (_session is not { } session || !_viewportState.TryTakeSessionResize(out short columns, out short rows))
+        if (_session is not null && _viewportState.TryTakeSessionResize(out short columns, out short rows))
         {
-            return;
+            TryWithSession(session => session.Resize(columns, rows));
         }
+    }
 
+    /// <summary>False when there is no session or it is going away; whoever comes next starts from its own state.</summary>
+    private bool TryWithSession(Action<ITerminalSession> action)
+    {
         try
         {
-            session.Resize(columns, rows);
+            if (_session is not { } session)
+            {
+                return false;
+            }
+
+            action(session);
+            return true;
         }
         catch (Exception)
         {
-            // The session is going away; the next start takes the current size.
+            return false;
         }
     }
 
     private async Task StartTerminalAsync(bool focusTerminal = false)
     {
-        if (!TryResolveWorkingDirectory(out string workingDirectory))
-        {
-            return;
-        }
-
-        WorkingDirectory = workingDirectory;
         try
         {
+            string workingDirectory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(WorkingDirectory));
+            if (!Directory.Exists(workingDirectory))
+            {
+                return;
+            }
+
+            WorkingDirectory = workingDirectory;
             TerminalSessionStartResult result = await _sessionOrchestrator.StartAsync(
                 () =>
                 {
@@ -927,26 +880,12 @@ public partial class TerminalTabView : UserControl
             ApplyConsoleOwnerWindow();
             if (focusTerminal)
             {
-                FocusTerminalInput();
+                FocusTerminal();
             }
         }
         catch (Exception)
         {
             // Callers are async void handlers: a failed start leaves an empty terminal, not a crashed host.
-        }
-    }
-
-    private bool TryResolveWorkingDirectory(out string workingDirectory)
-    {
-        try
-        {
-            workingDirectory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(WorkingDirectory));
-            return Directory.Exists(workingDirectory);
-        }
-        catch (Exception)
-        {
-            workingDirectory = string.Empty;
-            return false;
         }
     }
 
@@ -966,7 +905,7 @@ public partial class TerminalTabView : UserControl
     private void ResetViewForSessionStart()
     {
         _outputBatch.Clear();
-        StopSynchronizedUpdateWatchdog();
+        _synchronizedUpdateWatchdogTimer.Stop();
         ReleaseTerminalMouseCapture(force: true);
         ResetInputProxyText();
         var (columns, rows) = CalculateTerminalSize();
@@ -982,7 +921,7 @@ public partial class TerminalTabView : UserControl
     private void ResetViewForSessionStop()
     {
         _outputBatch.Clear();
-        StopSynchronizedUpdateWatchdog();
+        _synchronizedUpdateWatchdogTimer.Stop();
         ForceEndTransientModesAndRender();
         ReleaseTerminalMouseCapture(force: true);
         ResetInputProxyText();
@@ -1010,14 +949,9 @@ public partial class TerminalTabView : UserControl
     private static IReadOnlyDictionary<string, string?> CreateTerminalEnvironmentVariables()
     {
         var variables = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        int gitConfigIndex = 0;
-        string? gitConfigCount = Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT");
-        if (!string.IsNullOrWhiteSpace(gitConfigCount) &&
-            int.TryParse(gitConfigCount, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedCount) &&
-            parsedCount >= 0)
-        {
-            gitConfigIndex = parsedCount;
-        }
+        _ = int.TryParse(
+            Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int gitConfigIndex);
+        gitConfigIndex = Math.Max(0, gitConfigIndex);
 
         variables["GIT_CONFIG_COUNT"] = (gitConfigIndex + 1).ToString(CultureInfo.InvariantCulture);
         variables[$"GIT_CONFIG_KEY_{gitConfigIndex}"] = "core.quotepath";
@@ -1067,28 +1001,21 @@ public partial class TerminalTabView : UserControl
 
     public bool SendTerminalInput(string text)
     {
-        if (_session is null || string.IsNullOrEmpty(text))
+        if (string.IsNullOrEmpty(text) || !TryWithSession(session => session.Write(text)))
         {
             return false;
         }
 
-        try
+        if (TerminalLatencyTrace.Enabled)
         {
-            _session.Write(text);
-            if (TerminalLatencyTrace.Enabled)
-            {
-                TerminalLatencyTrace.Write(this, $"input {text.Length} chars");
-            }
-            _cursorBlinkVisible = true;
-            // The next output is normally the shell's echo for this input. Render that echo
-            // immediately instead of making interactive typing wait for the output throttle.
-            _outputBatch.SetPrioritizeNextRender(true);
-            return true;
+            TerminalLatencyTrace.Write(this, $"input {text.Length} chars");
         }
-        catch (Exception)
-        {
-            return false;
-        }
+
+        _cursorBlinkVisible = true;
+        // The next output is normally the shell's echo for this input. Render that echo
+        // immediately instead of making interactive typing wait for the output throttle.
+        _outputBatch.SetPrioritizeNextRender(true);
+        return true;
     }
 
     private void FlushPendingOutput(bool forceEndTransientModes = false)
@@ -1141,56 +1068,47 @@ public partial class TerminalTabView : UserControl
         if (_commandOutput.HasPending)
         {
             // Still painting after D (ConPTY paints text after forwarding the marker): wait for quiet.
-            _commandOutputSettleTimer.Stop();
-            _commandOutputSettleTimer.Start();
+            Restart(_commandOutputSettleTimer);
         }
+
+        // A re-attached session's snapshot (a whole scrollback, up to a second to parse) is
+        // drawn once, finished, rather than scrolling past batch by batch. Its end is part of
+        // the same output frame, so this does not need the synchronized-update watchdog.
         if (_terminalBuffer.IsReplaying)
         {
-            // A re-attached session's snapshot (a whole scrollback, up to a second to parse) is
-            // drawn once, finished, rather than scrolling past batch by batch. Its end is part of
-            // the same output frame, so this does not need the synchronized-update watchdog.
+            return;
         }
-        else if (!_terminalBuffer.SynchronizedUpdateActive)
-        {
-            StopSynchronizedUpdateWatchdog();
-            RequestDocumentRender(immediate: prioritizeRender || endedSynchronizedUpdate || wasReplaying);
-        }
-        else
-        {
-            ScheduleSynchronizedUpdateWatchdog();
-        }
-    }
 
-    private void ScheduleSynchronizedUpdateWatchdog()
-    {
-        if (_renderCoordinator.ArmWatchdog())
+        if (_terminalBuffer.SynchronizedUpdateActive)
         {
+            // Already counting: the timeout runs from the start of the update, not from its latest output.
             _synchronizedUpdateWatchdogTimer.Start();
+            return;
         }
-    }
 
-    private void StopSynchronizedUpdateWatchdog()
-    {
-        _renderCoordinator.DisarmWatchdog();
         _synchronizedUpdateWatchdogTimer.Stop();
+        RequestDocumentRender(immediate: prioritizeRender || endedSynchronizedUpdate || wasReplaying);
     }
 
     private void SynchronizedUpdateWatchdogTimer_Tick(object? sender, EventArgs e)
     {
         _synchronizedUpdateWatchdogTimer.Stop();
-        if (_renderCoordinator.ConsumeWatchdogTick())
+        TerminalLatencyTrace.Write(this, "sync watchdog fired");
+        if (_terminalBuffer.ForceEndSynchronizedUpdate())
         {
-            TerminalLatencyTrace.Write(this, "sync watchdog fired");
-            if (_terminalBuffer.ForceEndSynchronizedUpdate())
-            {
-                RequestDocumentRender(immediate: true);
-            }
+            RequestDocumentRender(immediate: true);
         }
+    }
+
+    private static void Restart(DispatcherTimer timer)
+    {
+        timer.Stop();
+        timer.Start();
     }
 
     private void ForceEndTransientModesAndRender()
     {
-        StopSynchronizedUpdateWatchdog();
+        _synchronizedUpdateWatchdogTimer.Stop();
         if (_terminalBuffer.ForceEndSynchronizedUpdate() | _terminalBuffer.ForceExitAlternateScreen())
         {
             RequestDocumentRender(immediate: true);
@@ -1199,21 +1117,13 @@ public partial class TerminalTabView : UserControl
 
     private bool SendTerminalInput(byte[] bytes)
     {
-        if (_session is null || bytes.Length == 0)
+        if (bytes.Length == 0 || !TryWithSession(session => session.Write(bytes)))
         {
             return false;
         }
 
-        try
-        {
-            _session.Write(bytes);
-            _cursorBlinkVisible = true;
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
+        _cursorBlinkVisible = true;
+        return true;
     }
 
     /// <summary>Send input the human typed or pasted, and bring the viewport back to the live
@@ -1236,15 +1146,14 @@ public partial class TerminalTabView : UserControl
 
     private void ScrollToLiveScreen()
     {
-        if (_terminalBuffer.IsAlternateScreenActive)
+        if (!_terminalBuffer.IsAlternateScreenActive)
         {
-            return;
+            _viewportState.ResumeFollowing();
+            TerminalScrollHost.ScrollToVerticalOffset(BottomOffset);
         }
-
-        _viewportState.ResumeFollowing();
-        TerminalScrollHost.ScrollToVerticalOffset(
-            Math.Max(0, TerminalOutput.ExtentHeight - TerminalOutput.ViewportHeight));
     }
+
+    private double BottomOffset => Math.Max(0, TerminalOutput.ExtentHeight - TerminalOutput.ViewportHeight);
 
     private void SendInterrupt()
     {
@@ -1253,70 +1162,64 @@ public partial class TerminalTabView : UserControl
 
     private void PasteFromClipboard()
     {
-        bool hasSession = _session is not null;
-        if (!hasSession)
+        if (_session is null)
         {
             return;
         }
 
         // Another process (a clipboard manager, Remote Desktop, …) may hold the clipboard open. WPF has
         // already retried by the time it throws, so give up on this paste instead of crashing the UI thread.
-        bool containsText;
-        string text;
         try
         {
-            containsText = Clipboard.ContainsText();
-            if (!_clipboardState.CanPaste(hasSession, containsText))
+            if (Clipboard.ContainsText())
             {
-                return;
+                PasteText(Clipboard.GetText(), confirmMultiline: true);
             }
-
-            text = Clipboard.GetText();
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
-            return;
         }
+    }
 
-        TerminalPasteAction action = _clipboardState.ResolvePaste(
-            hasSession, containsText, text, _terminalBuffer.BracketedPasteEnabled, multilinePasteApproved: false);
-        if (action.Kind == TerminalPasteActionKind.ConfirmMultiline)
-        {
-            var result = MessageBox.Show(
+    private void PasteText(string text, bool confirmMultiline)
+    {
+        string payload = TerminalPaste.Prepare(text, _terminalBuffer.BracketedPasteEnabled, out bool runsLines);
+        if (confirmMultiline && runsLines && MessageBox.Show(
                 Window.GetWindow(this),
                 "クリップボードのテキストに改行が含まれています。\n複数行を一度に送信すると意図しないコマンド実行が起きる可能性があります。\n\n貼り付けますか？",
                 "複数行貼り付けの確認",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
-            if (result != MessageBoxResult.OK)
-            {
-                return;
-            }
-
-            action = _clipboardState.ResolvePaste(
-                hasSession, containsText, text, _terminalBuffer.BracketedPasteEnabled, multilinePasteApproved: true);
+                MessageBoxImage.Warning) != MessageBoxResult.OK)
+        {
+            return;
         }
 
-        if (action is { Kind: TerminalPasteActionKind.Send, Text: not null })
+        SendUserInput(payload);
+    }
+
+    /// <summary>False when another program holds the clipboard.</summary>
+    private static bool TrySetClipboardText(string text)
+    {
+        try
         {
-            _ = SendUserInput(action.Text);
+            Clipboard.SetText(text);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 
     private bool CanPasteFromClipboard()
     {
-        if (_session is null)
-        {
-            return false;
-        }
-
         try
         {
-            return _clipboardState.CanPaste(hasSession: true, Clipboard.ContainsText());
+            return _session is not null && Clipboard.ContainsText();
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
-            // Busy clipboard: keep Paste enabled; trying it reports the failure in the status line.
+            // Busy clipboard: keep Paste enabled; it may be free by the time it is chosen.
             return true;
         }
     }
@@ -1347,13 +1250,12 @@ public partial class TerminalTabView : UserControl
         try
         {
             Clipboard.SetDataObject(data, copy: true);
+            return true;
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
             return false;
         }
-
-        return true;
     }
 
     private void RequestDocumentRender(bool immediate = false)
@@ -1401,20 +1303,18 @@ public partial class TerminalTabView : UserControl
     /// </summary>
     private bool DeferRenderWhileHidden()
     {
-        if (IsCopyModeActive)
+        // コピーモードの分は、抜けるときにまとめて描く
+        if (!IsCopyModeActive)
         {
-            _renderThrottleTimer.Stop();
-            UpdateWindowTitle();
-            return true; // 抜けるときにまとめて描く
+            if (IsVisible || _renderHiddenForTests)
+            {
+                return false;
+            }
+
+            _renderDeferredWhileHidden = true;
+            _surfaceSyncedWhileHidden = false;
         }
 
-        if (IsVisible || _renderHiddenForTests)
-        {
-            return false;
-        }
-
-        _renderDeferredWhileHidden = true;
-        _surfaceSyncedWhileHidden = false;
         _renderThrottleTimer.Stop();
         UpdateWindowTitle();
         return true;
@@ -1433,12 +1333,15 @@ public partial class TerminalTabView : UserControl
             if (_renderDeferredWhileHidden && !_surfaceSyncedWhileHidden)
             {
                 _surfaceSyncedWhileHidden = true;
-                TerminalOutput.UpdateSnapshot(ApplyFolds(_terminalBuffer.CreateRenderSnapshot(showCursor: false)));
+                UpdateSurface();
             }
 
             return TerminalOutput;
         }
     }
+
+    private void UpdateSurface() =>
+        TerminalOutput.UpdateSnapshot(ApplyFolds(_terminalBuffer.CreateRenderSnapshot(showCursor: false)));
 
     private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -1494,17 +1397,11 @@ public partial class TerminalTabView : UserControl
         ApplyAlternateScreenViewportMode(isAlternateScreenActive);
         double preservedDistanceFromBottom = isAlternateScreenActive ? 0 : GetDistanceFromBottom();
         ReadingPosition reading = CaptureReadingPosition();
-        if (!_renderCoordinator.TryBeginRender())
-        {
-            RequestDocumentRender();
-            return;
-        }
-
+        _ = _renderCoordinator.TryBeginRender(); // 入れ子の描画は上で断っている
         try
         {
             SyncCommandMarks();
-            AnsiTerminalBuffer.TerminalRenderSnapshot snapshot = ApplyFolds(_terminalBuffer.CreateRenderSnapshot(showCursor: false));
-            TerminalOutput.UpdateSnapshot(snapshot);
+            UpdateSurface();
             // Restore the viewport (auto-follow scroll) BEFORE positioning the input proxy so the
             // IME composition window is anchored to the post-scroll content position. The
             // ScrollViewer's VerticalOffset is still stale until its deferred scroll lands, so the
@@ -1529,11 +1426,9 @@ public partial class TerminalTabView : UserControl
 
     // Unfocused, the cursor stays up as a steady hollow cell (see UpdateCursorOverlay) so a split
     // still shows where its input would go; only the focused cursor blinks.
-    private bool ShouldShowCursor()
-    {
-        return _session is not null &&
-            (!HasTerminalInputFocus() || !_terminalBuffer.CursorBlinkEnabled || _cursorBlinkVisible);
-    }
+    private bool ShouldShowCursor() =>
+        _session is not null && _terminalBuffer.CursorVisible &&
+        (!HasTerminalInputFocus() || !_terminalBuffer.CursorBlinkEnabled || _cursorBlinkVisible);
 
     private bool HasTerminalInputFocus()
     {
@@ -1550,7 +1445,7 @@ public partial class TerminalTabView : UserControl
         UpdateOverlayState();
     }
 
-    private void FocusTerminalInput()
+    public void FocusTerminal()
     {
         if (_session is null)
         {
@@ -1565,24 +1460,18 @@ public partial class TerminalTabView : UserControl
     private void UpdateInputProxyPosition(double? overrideVerticalOffset = null)
     {
         var (charWidth, charHeight) = MeasureCharacterCell();
-        TerminalViewportMetrics viewport = GetTerminalViewportMetrics(overrideVerticalOffset);
-        Rect viewportBounds = new(
-            viewport.ViewportLeft,
-            viewport.ViewportTop,
-            Math.Max(0, viewport.ViewportRight - viewport.ViewportLeft),
-            Math.Max(0, viewport.ViewportBottom - viewport.ViewportTop));
+        Rect viewportBounds = GetViewportBounds();
+        // During RenderTerminal the auto-follow scroll is queued but not yet applied, so the
+        // ScrollViewer still reports the pre-scroll offset. Callers mid-render pass the resolved
+        // target offset so the proxy/IME caret tracks the post-scroll content instead of lagging.
+        double contentTop = viewportBounds.Top - (overrideVerticalOffset ?? TerminalScrollHost.VerticalOffset);
         UpdateInputProxyFont(charWidth);
 
         // Folds only ever cover scrollback, so the screen just moves up by what they hide.
-        int absoluteCursorLine = ResolveRenderedCursorLine(
-            _terminalBuffer.CursorRow,
-            _terminalBuffer.ScrollbackLineCount - _foldMap.HiddenLineCount,
-            _terminalBuffer.IsAlternateScreenActive,
-            CurrentSurface.LineCount);
+        int absoluteCursorLine = RenderedCursorLine;
         int cursorColumn = _terminalBuffer.CursorColumn;
-        double rowLeft = viewport.ContentLeft;
-        double rowTop = viewport.ContentTop + (absoluteCursorLine * charHeight);
-        double left = rowLeft + (cursorColumn * charWidth);
+        double rowLeft = viewportBounds.Left - TerminalScrollHost.HorizontalOffset;
+        double rowTop = contentTop + (absoluteCursorLine * charHeight);
 
         // The proxy covers the cursor's whole row and the rows below it: its first line starts at the
         // cursor column and the text wraps at the terminal's right edge, the way the shell will lay
@@ -1599,12 +1488,11 @@ public partial class TerminalTabView : UserControl
         HistoryPopup.HorizontalOffset = insetLeft + (cursorColumn * charWidth);
         TerminalInputProxy.UpdateLayout();
 
-        bool cursorRowVisible = rowTop + charHeight > viewportBounds.Top && rowTop < viewportBounds.Bottom;
         TerminalCompositionFlow? flow = null;
         Rect? proxyCaretBounds = null;
         if (_imeInput.ShouldUseProxyCaret && charWidth > 0 && charHeight > 0)
         {
-            if (!cursorRowVisible)
+            if (!IsRowVisible(rowTop, charHeight, viewportBounds))
             {
                 // Scrolled away from the input: keep the composition on screen at the nearest edge
                 // rather than typing blind. The grid is left alone - the cursor row isn't shown.
@@ -1632,12 +1520,12 @@ public partial class TerminalTabView : UserControl
         TerminalOutput.SetCompositionFlow(flow);
         if (IsCopyModeActive)
         {
-            UpdateCopyModeCursorOverlay(rowLeft, viewport.ContentTop, charWidth, charHeight, viewportBounds);
+            UpdateCopyModeCursorOverlay(rowLeft, contentTop, charWidth, charHeight, viewportBounds);
             return;
         }
 
         Rect cursorBounds = CalculateCursorBounds(
-            left,
+            rowLeft + (cursorColumn * charWidth),
             rowTop,
             charWidth,
             charHeight,
@@ -1717,18 +1605,49 @@ public partial class TerminalTabView : UserControl
         Rect? proxyCaretBounds = null,
         int cursorCellWidth = 1)
     {
-        double visualCursorLeft = proxyCaretBounds?.Left ?? cursorLeft;
-        double visualCursorTop = proxyCaretBounds?.Top ?? cursorTop;
-        return CalculateCursorOverlayBounds(
-            visualCursorLeft,
-            visualCursorTop,
-            charWidth,
-            charHeight,
-            viewportBounds,
-            cursorShape,
+        if (proxyCaretBounds is { } caret)
+        {
             // While composing, the caret sits inside the composition text, not on a grid cell.
-            proxyCaretBounds is null ? cursorCellWidth : 1);
+            (cursorLeft, cursorTop, cursorCellWidth) = (caret.Left, caret.Top, 1);
+        }
+
+        // When the cursor's line has scrolled out of the visible viewport, hide the overlay
+        // instead of pinning it to the viewport edge so it tracks the actual input position.
+        if (!IsRowVisible(cursorTop, charHeight, viewportBounds))
+        {
+            return Rect.Empty;
+        }
+
+        // A wide glyph takes two cells; a block or underline drawn one cell wide covers only its
+        // left half. Other terminals size the cursor to the glyph, so this does too.
+        double width = Math.Max(2, Math.Ceiling(charWidth * Math.Clamp(cursorCellWidth, 1, 2)));
+        double height = Math.Max(2, Math.Ceiling(charHeight));
+        switch (cursorShape)
+        {
+            case TerminalCursorShape.Underline:
+                height = Math.Max(2, Math.Ceiling(charHeight / 6));
+                cursorTop += Math.Max(0, charHeight - height);
+                break;
+            case TerminalCursorShape.Bar:
+                width = Math.Max(2, Math.Ceiling(charWidth / 6));
+                break;
+        }
+
+        return new Rect(
+            Math.Clamp(cursorLeft, viewportBounds.Left, Math.Max(viewportBounds.Left, viewportBounds.Right - width)),
+            Math.Clamp(cursorTop, viewportBounds.Top, Math.Max(viewportBounds.Top, viewportBounds.Bottom - height)),
+            width,
+            height);
     }
+
+    private static bool IsRowVisible(double rowTop, double rowHeight, Rect viewportBounds) =>
+        rowTop + rowHeight > viewportBounds.Top && rowTop < viewportBounds.Bottom;
+
+    private int RenderedCursorLine => ResolveRenderedCursorLine(
+        _terminalBuffer.CursorRow,
+        _terminalBuffer.ScrollbackLineCount - _foldMap.HiddenLineCount,
+        _terminalBuffer.IsAlternateScreenActive,
+        CurrentSurface.LineCount);
 
     internal static int ResolveRenderedCursorLine(
         int cursorRow,
@@ -1745,13 +1664,11 @@ public partial class TerminalTabView : UserControl
 
     private void UpdateCursorOverlay(Rect bounds, int renderedLine, bool invertCell)
     {
-        if (bounds.IsEmpty || !ShouldShowCursorOverlay())
+        if (bounds.IsEmpty || !ShouldShowCursor())
         {
             TerminalCursorOverlay.Visibility = Visibility.Collapsed;
             return;
         }
-
-        Brush background = _terminalBuffer.CursorShape == TerminalCursorShape.Block ? BlockCursorBrush : AccentCursorBrush;
 
         // Unfocused: an outlined cell, so a split or a background window shows where input would
         // go without looking like the pane that has the keyboard.
@@ -1764,71 +1681,29 @@ public partial class TerminalTabView : UserControl
             TerminalCursorCell.Show(TerminalOutput, renderedLine, _terminalBuffer.CursorColumn, BlockCursorFillColor);
         }
 
-        TerminalCursorCell.Visibility = inverted ? Visibility.Visible : Visibility.Collapsed;
+        Brush fill = hollow || inverted ? Brushes.Transparent
+            : _terminalBuffer.CursorShape == TerminalCursorShape.Block ? BlockCursorBrush : AccentCursorBrush;
+        ShowCursorOverlay(bounds, fill, hollow, inverted);
+    }
+
+    private void ShowCursorOverlay(Rect bounds, Brush fill, bool hollow, bool invertedCell)
+    {
+        TerminalCursorCell.Visibility = VisibleIf(invertedCell);
         TerminalCursorOverlay.Width = bounds.Width;
         TerminalCursorOverlay.Height = bounds.Height;
-        TerminalCursorOverlay.Background = hollow || inverted ? Brushes.Transparent : background;
+        TerminalCursorOverlay.Background = fill;
         TerminalCursorOverlay.BorderBrush = hollow ? UnfocusedCursorBorderBrush : null;
-        TerminalCursorOverlay.BorderThickness = hollow ? new Thickness(1) : new Thickness(0);
+        TerminalCursorOverlay.BorderThickness = new Thickness(hollow ? 1 : 0);
         Canvas.SetLeft(TerminalCursorOverlay, bounds.Left);
         Canvas.SetTop(TerminalCursorOverlay, bounds.Top);
         TerminalCursorOverlay.Visibility = Visibility.Visible;
     }
 
-    private static Rect CalculateCursorOverlayBounds(
-        double left,
-        double top,
-        double charWidth,
-        double charHeight,
-        Rect viewportBounds,
-        TerminalCursorShape cursorShape,
-        int cursorCellWidth)
-    {
-        // When the cursor's line has scrolled out of the visible viewport, hide the overlay
-        // instead of pinning it to the viewport edge so it tracks the actual input position.
-        if (top + charHeight <= viewportBounds.Top || top >= viewportBounds.Bottom)
-        {
-            return Rect.Empty;
-        }
-
-        // A wide glyph takes two cells; a block or underline drawn one cell wide covers only its
-        // left half. Other terminals size the cursor to the glyph, so this does too.
-        double overlayWidth = Math.Max(2, Math.Ceiling(charWidth * Math.Clamp(cursorCellWidth, 1, 2)));
-        double overlayHeight = Math.Max(2, Math.Ceiling(charHeight));
-
-        switch (cursorShape)
-        {
-            case TerminalCursorShape.Underline:
-                overlayHeight = Math.Max(2, Math.Ceiling(charHeight / 6));
-                top += Math.Max(0, charHeight - overlayHeight);
-                break;
-            case TerminalCursorShape.Bar:
-                overlayWidth = Math.Max(2, Math.Ceiling(charWidth / 6));
-                break;
-        }
-
-        (double overlayLeft, double overlayTop) = ClampToViewport(left, top, overlayWidth, overlayHeight, viewportBounds);
-        return new Rect(overlayLeft, overlayTop, overlayWidth, overlayHeight);
-    }
-
-    private static (double Left, double Top) ClampToViewport(double left, double top, double width, double height, Rect viewportBounds)
-    {
-        double maxLeft = Math.Max(viewportBounds.Left, viewportBounds.Right - width);
-        double maxTop = Math.Max(viewportBounds.Top, viewportBounds.Bottom - height);
-        return (
-            Math.Clamp(left, viewportBounds.Left, maxLeft),
-            Math.Clamp(top, viewportBounds.Top, maxTop));
-    }
+    private static Visibility VisibleIf(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>An unfocused cursor is always drawn over the whole cell, whatever shape the app asked for.</summary>
     internal static TerminalCursorShape ResolveOverlayCursorShape(TerminalCursorShape shape, bool focused) =>
         focused ? shape : TerminalCursorShape.Block;
-
-    private bool ShouldShowCursorOverlay()
-    {
-        return ShouldShowCursor() &&
-            _terminalBuffer.CursorVisible;
-    }
 
     private static Key GetEffectiveKey(KeyEventArgs e)
     {
@@ -1877,41 +1752,22 @@ public partial class TerminalTabView : UserControl
 
     private void UpdateOverlayState()
     {
-        if (!_isRenderingTerminal)
+        if (!_renderCoordinator.IsRendering)
         {
             UpdateInputProxyPosition();
         }
     }
 
-    private bool SendTerminalText(string text, bool prefixAltIfNeeded)
+    private bool SendTerminalText(string text)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            return false;
-        }
-
-        if (prefixAltIfNeeded)
-        {
-            ModifierKeys modifiers = GetTerminalModifiers();
-            if ((modifiers & ModifierKeys.Alt) != 0 && (modifiers & ModifierKeys.Control) == 0 &&
-                _terminalBuffer.AltSendsEscape)
-            {
-                text = $"\u001b{text}";
-            }
-        }
-
-        return SendUserInput(text);
+        bool alt = (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Control)) == ModifierKeys.Alt;
+        return SendUserInput(alt && _terminalBuffer.AltSendsEscape ? $"\u001b{text}" : text);
     }
 
     private bool FlushInputProxyText()
     {
         _imeInput.OnProxyTextChanged(HasPendingProxyText());
-        if (!_imeInput.CanFlushProxyText())
-        {
-            return false;
-        }
-
-        if (!SendTerminalText(TerminalInputProxy.Text, prefixAltIfNeeded: true))
+        if (!_imeInput.CanFlushProxyText() || !SendTerminalText(TerminalInputProxy.Text))
         {
             return false;
         }
@@ -1924,15 +1780,13 @@ public partial class TerminalTabView : UserControl
     {
         if (_imeInput.TryQueueDeferredFlush())
         {
-            _ = Dispatcher.BeginInvoke(FlushPendingProxyTextAfterImeConfirm, DispatcherPriority.Input);
-        }
-    }
-
-    private void FlushPendingProxyTextAfterImeConfirm()
-    {
-        if (_imeInput.TryConsumeDeferredFlush())
-        {
-            FlushCommittedProxyText();
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_imeInput.TryConsumeDeferredFlush())
+                {
+                    FlushCommittedProxyText();
+                }
+            }, DispatcherPriority.Input);
         }
     }
 
@@ -1956,7 +1810,7 @@ public partial class TerminalTabView : UserControl
         {
             ExitHintMode();
         }
-        if (_isRenderingTerminal)
+        if (_renderCoordinator.IsRendering)
         {
             return;
         }
@@ -1970,7 +1824,7 @@ public partial class TerminalTabView : UserControl
             // pin back to the bottom in the same layout pass.
             if (_viewportState.FollowOutput && !_terminalBuffer.IsAlternateScreenActive)
             {
-                TerminalOutput.SetVerticalOffset(Math.Max(0, TerminalOutput.ExtentHeight - TerminalOutput.ViewportHeight));
+                TerminalOutput.SetVerticalOffset(BottomOffset);
             }
 
             QueueOverlayStateUpdate();
@@ -1999,7 +1853,7 @@ public partial class TerminalTabView : UserControl
     /// <summary>Read before the surface and the folds take the new frame: both still describe the old one.</summary>
     private ReadingPosition CaptureReadingPosition()
     {
-        double charHeight = Math.Max(MeasureCharacterCell().Height, 1.0);
+        double charHeight = MeasureCharacterCell().Height;
         int displayLine = (int)((TerminalOutput.VerticalOffset + 0.01) / charHeight);
         return new(DisplayToBufferLine(displayLine), TerminalOutput.VerticalOffset - (displayLine * charHeight));
     }
@@ -2019,7 +1873,7 @@ public partial class TerminalTabView : UserControl
             return 0;
         }
 
-        double charHeight = Math.Max(MeasureCharacterCell().Height, 1.0);
+        double charHeight = MeasureCharacterCell().Height;
         return (BufferToDisplayLine((int)(reading.BufferLine - dropped)) * charHeight) + reading.Within;
     }
 
@@ -2144,29 +1998,10 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void TerminalBuffer_InputSequenceGenerated(object? sender, string text)
-    {
-        try
-        {
-            _session?.Write(text);
-        }
-        catch (Exception)
-        {
-            // The session has ended: nobody is waiting for the reply.
-        }
-    }
+    private void TerminalBuffer_InputSequenceGenerated(object? sender, string text) =>
+        TryWithSession(session => session.Write(text));
 
-    private void TerminalBuffer_ClipboardSetRequested(object? sender, string text)
-    {
-        try
-        {
-            Clipboard.SetText(text ?? string.Empty);
-        }
-        catch (Exception)
-        {
-            // Another program holds the clipboard; the request is dropped.
-        }
-    }
+    private void TerminalBuffer_ClipboardSetRequested(object? sender, string text) => TrySetClipboardText(text ?? string.Empty);
 
     private void TerminalBuffer_CurrentDirectoryChanged(object? sender, string path)
     {
@@ -2185,7 +2020,7 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void TerminalBuffer_DesktopNotificationRequested(object? sender, Terminal.Buffer.TerminalDesktopNotification notification)
+    private void TerminalBuffer_DesktopNotificationRequested(object? sender, TerminalDesktopNotification notification)
     {
         if (_session is null)
         {
@@ -2206,7 +2041,7 @@ public partial class TerminalTabView : UserControl
     private void RaiseProgramStatusChanged()
         => ProgramStatusChanged?.Invoke(this, new ProgramStatusChangedEventArgs(_terminalBuffer.ProgramStatus));
 
-    private void TerminalBuffer_TaskbarProgressChanged(object? sender, Terminal.Buffer.TaskbarProgressEventArgs e)
+    private void TerminalBuffer_TaskbarProgressChanged(object? sender, TaskbarProgressEventArgs e)
     {
         TaskbarProgressState state = e.State switch
         {
@@ -2265,19 +2100,32 @@ public partial class TerminalTabView : UserControl
             ShellCommandZoneType.CommandDone or ShellCommandZoneType.PromptStart => false,
             _ => _isShellCommandExecuting
         };
-        if (_terminalBuffer.IsReplaying)
+
+        // A mark inside a replayed snapshot (a session re-attached from a host that kept it alive) is
+        // history being redrawn: it still places prompts and commands for navigation, folding and
+        // sticky scroll, but reports nothing as happening now — otherwise every re-attach would announce
+        // old commands as freshly run. The one thing carried forward is a command still running: its C
+        // opens an output range so the D that arrives live later completes it.
+        bool replayed = _terminalBuffer.IsReplaying;
+        // Record first so the activity event and the status line can report the duration. When a redrawn
+        // command ran is not known here: no start time, so no made-up durations.
+        _commandNavigation.Observe(e.ZoneType, e.AbsoluteLine, e.ExitCode, replayed ? null : DateTime.UtcNow);
+        UpdateScrollMarkers();
+        if (replayed)
         {
-            OnReplayedShellCommandZone(e);
-            return;
+            _agentCommands.OnShellZone(e, static (_, _) => string.Empty);
+        }
+        else
+        {
+            OnAgentShellCommandZone(e);
         }
 
-        // Record first so the activity event and the status line can report the duration.
-        _commandNavigation.Observe(e.ZoneType, e.AbsoluteLine, e.ExitCode, DateTime.UtcNow);
-        UpdateScrollMarkers();
+        OnCommandOutputZone(e, replayed);
+        if (!replayed)
+        {
+            RaiseShellCommandActivity(e);
+        }
 
-        OnAgentShellCommandZone(e);
-        OnCommandOutputZone(e);
-        RaiseShellCommandActivity(e);
         if (e.ZoneType == ShellCommandZoneType.PromptStart)
         {
             // The E line belongs to the command that just finished; the next prompt starts afresh.
@@ -2290,30 +2138,14 @@ public partial class TerminalTabView : UserControl
     }
 
     /// <summary>Compact human duration: <c>850ms</c>, <c>12.3s</c>, <c>4m 05s</c>, <c>1h 02m</c>.</summary>
-    internal static string FormatCommandDuration(TimeSpan duration)
+    internal static string FormatCommandDuration(TimeSpan duration) => duration switch
     {
-        if (duration < TimeSpan.Zero)
-        {
-            duration = TimeSpan.Zero;
-        }
-
-        if (duration.TotalSeconds < 1)
-        {
-            return $"{(int)duration.TotalMilliseconds}ms";
-        }
-
-        if (duration.TotalMinutes < 1)
-        {
-            return $"{duration.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s";
-        }
-
-        if (duration.TotalHours < 1)
-        {
-            return $"{(int)duration.TotalMinutes}m {duration.Seconds:00}s";
-        }
-
-        return $"{(int)duration.TotalHours}h {duration.Minutes:00}m";
-    }
+        _ when duration < TimeSpan.Zero => "0ms",
+        { TotalSeconds: < 1 } => $"{(int)duration.TotalMilliseconds}ms",
+        { TotalMinutes: < 1 } => string.Create(CultureInfo.InvariantCulture, $"{duration.TotalSeconds:0.0}s"),
+        { TotalHours: < 1 } => $"{(int)duration.TotalMinutes}m {duration.Seconds:00}s",
+        _ => $"{(int)duration.TotalHours}h {duration.Minutes:00}m"
+    };
 
     private void TerminalBuffer_ShellCommandLineReceived(object? sender, string command)
     {
@@ -2323,43 +2155,11 @@ public partial class TerminalTabView : UserControl
         if (_terminalBuffer.IsReplaying)
         {
             // A redrawn command line belongs to a command that is still running (see
-            // OnReplayedShellCommandZone); it was recorded when it was typed.
+            // TerminalBuffer_ShellCommandZoneReceived); it was recorded when it was typed.
             return;
         }
 
         RecordCommandHistory(command);
-    }
-
-    /// <summary>
-    /// A mark inside a replayed snapshot (a session re-attached from a host that kept it alive).
-    /// It is history being redrawn: it still places prompts and commands for navigation, folding and
-    /// sticky scroll, but reports nothing as happening now — otherwise every re-attach would announce
-    /// old commands as freshly run. The one thing carried forward is a command still running: its C
-    /// opens an output range so the D that arrives live later completes it.
-    /// </summary>
-    private void OnReplayedShellCommandZone(ShellCommandZoneEventArgs e)
-    {
-        // When a redrawn command ran is not known here: no start time, so no made-up durations.
-        _commandNavigation.Observe(e.ZoneType, e.AbsoluteLine, e.ExitCode, nowUtc: null);
-        _agentCommands.OnShellZone(e, static (_, _) => string.Empty);
-        switch (e.ZoneType)
-        {
-            case ShellCommandZoneType.CommandExecuted:
-                _commandOutput.Reset();
-                _commandOutput.OnCommandExecuted(_terminalBuffer, e.AbsoluteLine, _lastReportedCommandLine);
-                break;
-            case ShellCommandZoneType.CommandDone:
-                _commandOutput.Reset();
-                break;
-            case ShellCommandZoneType.PromptStart:
-                _commandOutput.OnPromptStart(_terminalBuffer.MarkAbsoluteLine(e.AbsoluteLine));
-                _lastReportedCommandLine = null;
-                _stickyCommandLine = null;
-                break;
-        }
-
-        UpdateScrollMarkers();
-        UpdateStickyCommand();
     }
 
     private void RecordCommandHistory(string command)
@@ -2398,14 +2198,18 @@ public partial class TerminalTabView : UserControl
         handlers(this, new ShellCommandActivityEventArgs(phase, e.ExitCode, commandLine, duration));
     }
 
-    private void OnCommandOutputZone(ShellCommandZoneEventArgs e)
+    private void OnCommandOutputZone(ShellCommandZoneEventArgs e, bool replayed)
     {
         // Captured even without a CommandOutputCaptured subscriber: it backs "Copy Command Output".
         switch (e.ZoneType)
         {
             case ShellCommandZoneType.CommandExecuted:
+                if (replayed)
+                {
+                    _commandOutput.Reset();
+                }
                 // Pasted lines can start the next command before the previous one settled: cut it at this C.
-                if (_commandOutput.HasPending)
+                else if (_commandOutput.HasPending)
                 {
                     _commandOutputSettleTimer.Stop();
                     RaiseCommandOutput(_commandOutput.CompleteRange(_terminalBuffer, e.AbsoluteLine, _lastReportedCommandLine));
@@ -2416,21 +2220,17 @@ public partial class TerminalTabView : UserControl
             case ShellCommandZoneType.PromptStart:
                 _commandOutput.OnPromptStart(_terminalBuffer.MarkAbsoluteLine(e.AbsoluteLine));
                 break;
+            case ShellCommandZoneType.CommandDone when replayed:
+                _commandOutput.Reset();
+                break;
             case ShellCommandZoneType.CommandDone:
                 if (_commandOutput.OnCommandDone(e.ExitCode))
                 {
-                    _commandOutputSettleTimer.Stop();
-                    _commandOutputSettleTimer.Start();
+                    Restart(_commandOutputSettleTimer);
                 }
 
                 break;
         }
-    }
-
-    private void CommandOutputSettleTimer_Tick(object? sender, EventArgs e)
-    {
-        _commandOutputSettleTimer.Stop();
-        SettleCommandOutput();
     }
 
     /// <summary>Output has gone quiet after D: the cursor now sits on the new prompt, so the range ends
@@ -2438,6 +2238,7 @@ public partial class TerminalTabView : UserControl
     /// has hard lines above it too).</summary>
     private void SettleCommandOutput()
     {
+        _commandOutputSettleTimer.Stop();
         if (_commandOutput.HasPending)
         {
             RaiseCommandOutput(_commandOutput.CompleteRange(_terminalBuffer, _commandOutput.ResolveSettledEnd(_terminalBuffer)));
@@ -2481,68 +2282,38 @@ public partial class TerminalTabView : UserControl
 
     private bool TryScrollToAdjacentCommandLine(bool upward)
     {
-        if (!_commandNavigation.HasPrompts)
+        if (!_commandNavigation.HasPrompts || _commandNavigation.FindAdjacent(TopBufferLine, upward) is not { } line)
         {
             return false;
         }
 
-        var (_, charHeight) = MeasureCharacterCell();
-        int currentTopLine = DisplayToBufferLine((int)(TerminalScrollHost.VerticalOffset / Math.Max(charHeight, 1.0)));
-        int? targetLine = _commandNavigation.FindAdjacent(currentTopLine, upward);
-        if (!targetLine.HasValue)
-        {
-            return false;
-        }
-
-        ScrollToAbsoluteLine(targetLine.Value);
+        ScrollToAbsoluteLine(line);
         return true;
     }
 
+    /// <summary>The buffer line at the top of the viewport.</summary>
+    private int TopBufferLine => DisplayToBufferLine((int)(TerminalScrollHost.VerticalOffset / MeasureCharacterCell().Height));
+
     private void ScrollToAbsoluteLine(int absoluteLine)
     {
-        var (_, charHeight) = MeasureCharacterCell();
-        double offset = BufferToDisplayLine(absoluteLine) * charHeight;
-        TerminalScrollHost.ScrollToVerticalOffset(offset);
+        TerminalScrollHost.ScrollToVerticalOffset(BufferToDisplayLine(absoluteLine) * MeasureCharacterCell().Height);
         _viewportState.StopFollowing();
         UpdateFollowOutputState();
     }
 
     private void ShowToastNotification(string message)
     {
-        _toastDismissTimer.Stop();
-
-        if (_toastPopup is null)
+        _toastPopup ??= new System.Windows.Controls.Primitives.Popup
         {
-            _toastPopup = new System.Windows.Controls.Primitives.Popup
-            {
-                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
-                PlacementTarget = this,
-                HorizontalOffset = 0,
-                VerticalOffset = -70,
-                AllowsTransparency = true,
-                StaysOpen = true
-            };
-        }
-
-        _toastPopup.Child = CreateToastBanner(message);
-        _toastPopup.IsOpen = true;
-        _toastDismissTimer.Start();
-    }
-
-    private void ToastDismissTimer_Tick(object? sender, EventArgs e)
-    {
-        _toastDismissTimer.Stop();
-        if (_toastPopup is not null)
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            PlacementTarget = this,
+            VerticalOffset = -70,
+            AllowsTransparency = true,
+            StaysOpen = true
+        };
+        _toastPopup.Child = new Border
         {
-            _toastPopup.IsOpen = false;
-        }
-    }
-
-    private static UIElement CreateToastBanner(string message)
-    {
-        var border = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x1E, 0x1E, 0x1E)),
+            Background = CreateFrozenBrush(Color.FromArgb(0xE8, 0x1E, 0x1E, 0x1E)),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(14, 10, 14, 10),
             MinWidth = 240,
@@ -2555,59 +2326,41 @@ public partial class TerminalTabView : UserControl
                 FontSize = 13
             }
         };
-        return border;
+        _toastPopup.IsOpen = true;
+        Restart(_toastDismissTimer);
     }
 
-    private void TerminalBuffer_ClipboardQueryRequested(object? sender, string selectionTargets)
+    private void CloseToast()
     {
-        if (_session is null)
+        _toastDismissTimer.Stop();
+        if (_toastPopup is not null)
         {
-            return;
-        }
-
-        try
-        {
-            string text = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
-            _session.Write(_clipboardState.BuildOsc52Response(selectionTargets, text));
-        }
-        catch (Exception)
-        {
-            // Another program holds the clipboard, or the session has ended: no reply.
+            _toastPopup.IsOpen = false;
         }
     }
 
-    private bool TrySendMouseButtonEvent(MouseButtonEventArgs e, bool pressed)
+    // No reply when another program holds the clipboard.
+    private void TerminalBuffer_ClipboardQueryRequested(object? sender, string selectionTargets) =>
+        TryWithSession(session => session.Write(TerminalPaste.BuildOsc52Response(
+            selectionTargets, Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty)));
+
+    private bool TrySendMouseButtonEvent(MouseButtonEventArgs e, bool pressed) =>
+        ReportMouse(e.GetPosition(TerminalScrollHost), (state, x, y) => _mouseState.ResolveButton(state, MapMouseButton(e.ChangedButton), pressed, x, y));
+
+    private bool TrySendMouseMoveEvent(MouseEventArgs e) =>
+        ReportMouse(e.GetPosition(TerminalScrollHost), (state, x, y) => _mouseState.ResolveMove(state, ResolveCurrentMouseButton(e), x, y));
+
+    private bool TrySendMouseWheelEvent(MouseWheelEventArgs e) =>
+        ReportMouse(e.GetPosition(TerminalScrollHost), (state, x, y) => _mouseState.ResolveWheel(state, e.Delta, x, y));
+
+    private bool ReportMouse(Point position, Func<TerminalMouseState, int, int, TerminalMouseAction> resolve)
     {
-        var (x, y) = GetReportedMousePosition(e.GetPosition(TerminalScrollHost));
-        return ExecuteMouseAction(_mouseState.ResolveButton(BuildMouseState(), MapMouseButton(e.ChangedButton), pressed, x, y));
-    }
-
-    private bool TrySendMouseMoveEvent(MouseEventArgs e)
-    {
-        var (x, y) = GetReportedMousePosition(e.GetPosition(TerminalScrollHost));
-        return ExecuteMouseAction(_mouseState.ResolveMove(BuildMouseState(), ResolveCurrentMouseButton(e), x, y));
-    }
-
-    private bool TrySendMouseWheelEvent(MouseWheelEventArgs e)
-    {
-        var (x, y) = GetReportedMousePosition(e.GetPosition(TerminalScrollHost));
-        return ExecuteMouseAction(_mouseState.ResolveWheel(BuildMouseState(), e.Delta, x, y));
-    }
-
-    private bool ExecuteMouseAction(TerminalMouseAction action)
-    {
-        if (!action.Handled)
-        {
-            return false;
-        }
-
-        if (action.BytePayload is not null)
-        {
-            return SendTerminalInput(action.BytePayload);
-        }
-
+        var (x, y) = GetReportedMousePosition(position);
+        TerminalMouseAction action = resolve(BuildMouseState(), x, y);
         // No payload: the action was taken in without anything to send yet (part of a wheel notch).
-        return action.TextPayload is null || SendTerminalInput(action.TextPayload);
+        return action.Handled && (
+            action.BytePayload is { } bytes ? SendTerminalInput(bytes)
+            : action.TextPayload is not { } text || SendTerminalInput(text));
     }
 
     private static TerminalMouseButton MapMouseButton(MouseButton button)
@@ -2629,12 +2382,7 @@ public partial class TerminalTabView : UserControl
 
     private void TryCaptureTerminalMouse()
     {
-        if (!_mouseState.ShouldAttemptCapture(BuildMouseState()))
-        {
-            return;
-        }
-
-        if (Mouse.Capture(TerminalOutput, CaptureMode.Element))
+        if (_mouseState.ShouldAttemptCapture(BuildMouseState()) && Mouse.Capture(TerminalOutput, CaptureMode.Element))
         {
             _mouseState.CaptureSucceeded();
         }
@@ -2656,23 +2404,13 @@ public partial class TerminalTabView : UserControl
         _mouseState.CaptureReleased();
     }
 
-    private static bool HasTrackedMouseButtonPressed()
-    {
-        return Mouse.LeftButton == MouseButtonState.Pressed ||
-            Mouse.MiddleButton == MouseButtonState.Pressed ||
-            Mouse.RightButton == MouseButtonState.Pressed;
-    }
+    private static bool HasTrackedMouseButtonPressed() =>
+        MouseButtonState.Pressed == Mouse.LeftButton ||
+        MouseButtonState.Pressed == Mouse.MiddleButton ||
+        MouseButtonState.Pressed == Mouse.RightButton;
 
-    private static ModifierKeys GetTerminalModifiers(bool includeWindows = false)
-    {
-        ModifierKeys supported = ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt;
-        if (includeWindows)
-        {
-            supported |= ModifierKeys.Windows;
-        }
-
-        return Keyboard.Modifiers & supported;
-    }
+    private static ModifierKeys GetTerminalModifiers(bool includeWindows = false) =>
+        includeWindows ? Keyboard.Modifiers : Keyboard.Modifiers & ~ModifierKeys.Windows;
 
     private TerminalMouseState BuildMouseState() => new(
         SupportsTerminalInput(),
@@ -2760,42 +2498,22 @@ public partial class TerminalTabView : UserControl
 
     internal static bool ShouldRefreshViewportSize(double viewportWidthChange, double viewportHeightChange)
     {
-        return IsSignificantViewportChange(viewportWidthChange) ||
-            IsSignificantViewportChange(viewportHeightChange);
+        return IsSignificant(viewportWidthChange) || IsSignificant(viewportHeightChange);
+
+        static bool IsSignificant(double change) => double.IsFinite(change) && Math.Abs(change) > 0.001;
     }
 
-    private TerminalViewportMetrics GetTerminalViewportMetrics(double? overrideVerticalOffset = null)
+    /// <summary>Where the text shows, relative to the viewport host.</summary>
+    private Rect GetViewportBounds()
     {
-        Point viewportOrigin = TerminalScrollHost.TranslatePoint(
-            new Point(TerminalOutput.Padding.Left, TerminalOutput.Padding.Top),
-            TerminalViewportHost);
-        Size scrollViewerViewportSize = ResolveTerminalScrollViewportSize(TerminalOutput.Padding);
-        Size viewportSize = TerminalViewportSizing.ResolveViewportSize(
-            TerminalOutput.RenderSize,
-            TerminalOutput.BorderThickness,
-            TerminalOutput.Padding,
-            scrollViewerViewportSize);
-        double horizontalOffset = TerminalScrollHost.HorizontalOffset;
-        // During RenderTerminal the auto-follow scroll is queued but not yet applied, so the
-        // ScrollViewer still reports the pre-scroll offset. Callers mid-render pass the resolved
-        // target offset so the proxy/IME caret tracks the post-scroll content instead of lagging.
-        double verticalOffset = overrideVerticalOffset ?? TerminalScrollHost.VerticalOffset;
-        double viewportWidth = viewportSize.Width;
-        double viewportHeight = viewportSize.Height;
-        double viewportLeft = viewportOrigin.X;
-        double viewportTop = viewportOrigin.Y;
-        double viewportRight = viewportLeft + viewportWidth;
-        double viewportBottom = viewportTop + viewportHeight;
-
-        return new TerminalViewportMetrics(
-            viewportLeft,
-            viewportTop,
-            viewportRight,
-            viewportBottom,
-            viewportLeft - horizontalOffset,
-            viewportTop - verticalOffset,
-            horizontalOffset,
-            verticalOffset);
+        Thickness padding = TerminalOutput.Padding;
+        return new Rect(
+            TerminalScrollHost.TranslatePoint(new Point(padding.Left, padding.Top), TerminalViewportHost),
+            TerminalViewportSizing.ResolveViewportSize(
+                TerminalOutput.RenderSize,
+                TerminalOutput.BorderThickness,
+                padding,
+                ResolveTerminalScrollViewportSize(padding)));
     }
 
     private Size ResolveTerminalScrollViewportSize(Thickness contentPadding)
@@ -2810,27 +2528,18 @@ public partial class TerminalTabView : UserControl
     private void UpdateWindowTitle()
     {
         string rawTitle = _terminalBuffer.WindowTitle ?? string.Empty;
-        if (!string.Equals(_lastRawWindowTitle, rawTitle, StringComparison.Ordinal))
+        if (_lastRawWindowTitle != rawTitle)
         {
             _lastRawWindowTitle = rawTitle;
             WindowTitleChanged?.Invoke(this, rawTitle);
         }
 
-        string nextTitle = TerminalTabTitleResolver.Resolve(
-            _terminalBuffer.WindowTitle,
-            CommandLine);
-        if (string.Equals(HeaderTitle, nextTitle, StringComparison.Ordinal))
+        string nextTitle = TerminalTabTitleResolver.Resolve(_terminalBuffer.WindowTitle, CommandLine);
+        if (HeaderTitle != nextTitle)
         {
-            return;
+            HeaderTitle = nextTitle;
+            HeaderTitleChanged?.Invoke(this, nextTitle);
         }
-
-        HeaderTitle = nextTitle;
-        HeaderTitleChanged?.Invoke(this, nextTitle);
-    }
-
-    public void FocusTerminal()
-    {
-        FocusTerminalInput();
     }
 
     private static Brush CreateFrozenBrush(Color color)
@@ -2838,13 +2547,6 @@ public partial class TerminalTabView : UserControl
         var brush = new SolidColorBrush(color);
         brush.Freeze();
         return brush;
-    }
-
-    private static bool IsSignificantViewportChange(double change)
-    {
-        return !double.IsNaN(change) &&
-            !double.IsInfinity(change) &&
-            Math.Abs(change) > 0.001;
     }
 
     private void SessionWatchdog_Tick(object? sender, EventArgs e)
@@ -2858,34 +2560,10 @@ public partial class TerminalTabView : UserControl
 
     private (short Columns, short Rows) CalculateTerminalSize()
     {
-        TerminalViewportMetrics viewport = GetTerminalViewportMetrics();
-        double viewportWidth = viewport.ViewportRight - viewport.ViewportLeft;
-        double viewportHeight = viewport.ViewportBottom - viewport.ViewportTop;
+        Rect viewport = GetViewportBounds();
         var (charWidth, charHeight) = MeasureCharacterCell();
-
-        short columns = TerminalViewportSizing.CalculateCellCount(
-            viewportWidth,
-            charWidth,
-            fallback: 120,
-            min: 20,
-            max: 500);
-        short rows = TerminalViewportSizing.CalculateCellCount(
-            viewportHeight,
-            charHeight,
-            fallback: 30,
-            min: 10,
-            max: 300);
-
-        return (columns, rows);
+        return (
+            TerminalViewportSizing.CalculateCellCount(viewport.Width, charWidth, fallback: 120, min: 20, max: 500),
+            TerminalViewportSizing.CalculateCellCount(viewport.Height, charHeight, fallback: 30, min: 10, max: 300));
     }
-
-    private readonly record struct TerminalViewportMetrics(
-        double ViewportLeft,
-        double ViewportTop,
-        double ViewportRight,
-        double ViewportBottom,
-        double ContentLeft,
-        double ContentTop,
-        double HorizontalOffset,
-        double VerticalOffset);
 }

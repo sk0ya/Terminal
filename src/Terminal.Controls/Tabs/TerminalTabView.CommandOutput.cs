@@ -20,15 +20,7 @@ public partial class TerminalTabView
     /// Copies the output of the most recent finished command (OSC 133 shell integration) to the
     /// clipboard. Returns false when no command output has been captured yet.
     /// </summary>
-    internal bool CopyLastCommandOutput()
-    {
-        if (_capturedOutputs.Count == 0)
-        {
-            return false;
-        }
-
-        return CopyCommandOutput(_capturedOutputs[^1]);
-    }
+    internal bool CopyLastCommandOutput() => _capturedOutputs.Count > 0 && CopyCommandOutput(_capturedOutputs[^1]);
 
     private void RememberCapturedOutput(CommandOutputRange output)
     {
@@ -39,24 +31,8 @@ public partial class TerminalTabView
         }
     }
 
-    private bool CopyCommandOutput(CommandOutputRange range)
-    {
-        if (TerminalCommandOutputCoordinator.Extract(_terminalBuffer, range) is not { } output)
-        {
-            return false;
-        }
-
-        try
-        {
-            Clipboard.SetText(output.Output);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-
-        return true;
-    }
+    private bool CopyCommandOutput(CommandOutputRange range) =>
+        TerminalCommandOutputCoordinator.Extract(_terminalBuffer, range) is { } output && TrySetClipboardText(output.Output);
 
     private CommandOutputRange? FindCapturedOutputAtPoint(Point point) =>
         TerminalOutput.TryGetTextPositionFromPoint(point, out int line, out _)
@@ -75,27 +51,11 @@ public partial class TerminalTabView
             return null;
         }
 
-        int nextPrompt = int.MaxValue;
-        foreach (int prompt in _commandNavigation.PromptLines)
-        {
-            if (prompt > owner.PromptLine && prompt < nextPrompt)
-            {
-                nextPrompt = prompt;
-            }
-        }
-
-        for (int index = _capturedOutputs.Count - 1; index >= 0; index--)
-        {
-            CommandOutputRange output = _capturedOutputs[index];
-            if (_terminalBuffer.TryResolveMark(output.Start, out int startLine) &&
-                startLine >= owner.PromptLine &&
-                startLine < nextPrompt)
-            {
-                return output;
-            }
-        }
-
-        return null;
+        int nextPrompt = _commandNavigation.NextPromptLine(owner.PromptLine);
+        return _capturedOutputs.FindLast(output =>
+            _terminalBuffer.TryResolveMark(output.Start, out int startLine) &&
+            startLine >= owner.PromptLine &&
+            startLine < nextPrompt);
     }
 
     /// <summary>The ranges kept for "Copy Command Output", oldest first; test seam.</summary>
@@ -112,6 +72,6 @@ public partial class TerminalTabView
             CopyCommandOutput(output);
         }
 
-        FocusTerminalInput();
+        FocusTerminal();
     }
 }

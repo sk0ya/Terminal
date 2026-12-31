@@ -18,11 +18,9 @@ internal sealed class TerminalRenderCoordinator
     private DateTime _lastRenderUtc = DateTime.MinValue;
     private bool _renderScheduled;
     private bool _rendering;
-    private bool _watchdogArmed;
 
     public bool IsRendering => _rendering;
     public bool IsRenderScheduled => _renderScheduled;
-    public bool IsWatchdogArmed => _watchdogArmed;
 
     public TerminalRenderDecision RequestRender(
         bool immediate,
@@ -87,34 +85,5 @@ internal sealed class TerminalRenderCoordinator
     {
         _lastRenderUtc = completedAtUtc;
         _rendering = false;
-    }
-
-    public bool ArmWatchdog()
-    {
-        if (_watchdogArmed)
-        {
-            return false;
-        }
-
-        _watchdogArmed = true;
-        return true;
-    }
-
-    public bool DisarmWatchdog()
-    {
-        bool wasArmed = _watchdogArmed;
-        _watchdogArmed = false;
-        return wasArmed;
-    }
-
-    public bool ConsumeWatchdogTick()
-    {
-        if (!_watchdogArmed)
-        {
-            return false;
-        }
-
-        _watchdogArmed = false;
-        return true;
     }
 }

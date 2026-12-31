@@ -43,11 +43,7 @@ public partial class TerminalTabView
         }
 
         // 遡って読んでいるなら見えている最後の行、そうでなければ入力の行から始める。
-        int cursorLine = ResolveRenderedCursorLine(
-            _terminalBuffer.CursorRow,
-            _terminalBuffer.ScrollbackLineCount - _foldMap.HiddenLineCount,
-            _terminalBuffer.IsAlternateScreenActive,
-            surface.LineCount);
+        int cursorLine = RenderedCursorLine;
         IReadOnlyList<(int LineIndex, string Text)> visible = surface.GetVisibleLineTexts();
         int startLine = visible.Count > 0 ? Math.Clamp(cursorLine, visible[0].LineIndex, visible[^1].LineIndex) : cursorLine;
         int startIndex = startLine == cursorLine
@@ -62,7 +58,7 @@ public partial class TerminalTabView
         CopyModeOverlay.Visibility = Visibility.Visible;
         CopyModeSearchPanel.Visibility = Visibility.Collapsed;
         UpdateStickyCommand();
-        FocusTerminalInput();
+        FocusTerminal();
         ShowCopyModeState();
         return true;
     }
@@ -86,7 +82,7 @@ public partial class TerminalTabView
         QueueOverlayStateUpdate();
         if (searching)
         {
-            FocusTerminalInput();
+            FocusTerminal();
         }
     }
 
@@ -225,7 +221,7 @@ public partial class TerminalTabView
     {
         CopyModeSearchPanel.Visibility = Visibility.Collapsed;
         CopyModeHintText.Visibility = Visibility.Visible;
-        FocusTerminalInput();
+        FocusTerminal();
     }
 
     private void HandleCopyModeSearchKey(KeyEventArgs e)
@@ -298,32 +294,23 @@ public partial class TerminalTabView
     private void UpdateCopyModeCursorOverlay(double contentLeft, double contentTop, double charWidth, double charHeight, Rect viewportBounds)
     {
         TerminalTextPosition cursor = _copyMode!.Cursor;
-        var text = (ITerminalCopyModeText)TerminalOutput;
-        if (cursor.LineIndex >= text.LineCount)
-        {
-            TerminalCursorOverlay.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        int column = text.GetCellColumn(cursor.LineIndex, cursor.TextIndex);
-        int nextColumn = TerminalOutput.GetTrailingCellColumn(cursor.LineIndex, cursor.TextIndex);
         double top = contentTop + (cursor.LineIndex * charHeight);
-        if (top + charHeight <= viewportBounds.Top || top >= viewportBounds.Bottom)
+        if (cursor.LineIndex >= TerminalOutput.LineCount || !IsRowVisible(top, charHeight, viewportBounds))
         {
             TerminalCursorOverlay.Visibility = Visibility.Collapsed;
             return;
         }
 
+        int column = ((ITerminalCopyModeText)TerminalOutput).GetCellColumn(cursor.LineIndex, cursor.TextIndex);
+        int nextColumn = TerminalOutput.GetTrailingCellColumn(cursor.LineIndex, cursor.TextIndex);
         Color fill = (TryFindResource("HistoryPopupAccentBrush") as SolidColorBrush)?.Color ?? BlockCursorFillColor;
-        TerminalCursorOverlay.Width = Math.Ceiling(charWidth * Math.Clamp(nextColumn - column, 1, 2));
-        TerminalCursorOverlay.Height = Math.Ceiling(charHeight);
-        TerminalCursorOverlay.Background = Brushes.Transparent;
-        TerminalCursorOverlay.BorderThickness = new Thickness(0);
         TerminalCursorCell.Show(TerminalOutput, cursor.LineIndex, column, fill);
-        TerminalCursorCell.Visibility = Visibility.Visible;
-        Canvas.SetLeft(TerminalCursorOverlay, contentLeft + (column * charWidth));
-        Canvas.SetTop(TerminalCursorOverlay, top);
-        TerminalCursorOverlay.Visibility = Visibility.Visible;
+        var bounds = new Rect(
+            contentLeft + (column * charWidth),
+            top,
+            Math.Ceiling(charWidth * Math.Clamp(nextColumn - column, 1, 2)),
+            Math.Ceiling(charHeight));
+        ShowCursorOverlay(bounds, Brushes.Transparent, hollow: false, invertedCell: true);
     }
 
     private static TerminalCopyModeKey MapCopyModeKey(Key key) => key switch

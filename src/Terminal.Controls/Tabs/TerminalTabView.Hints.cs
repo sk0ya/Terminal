@@ -41,7 +41,7 @@ public partial class TerminalTabView
         _hintSelection = new TerminalHintSelection(hints);
         // 日本語入力が入ったままでも、札の文字がかなにならない。
         InputMethod.SetIsInputMethodEnabled(TerminalInputProxy, false);
-        FocusTerminalInput();
+        FocusTerminal();
         UpdateHintOverlay();
         return true;
     }
@@ -154,27 +154,9 @@ public partial class TerminalTabView
 
     private void UseHint(string text, bool paste)
     {
-        try
+        if (TrySetClipboardText(text) && paste)
         {
-            Clipboard.SetText(text);
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
-        if (paste && _session is not null)
-        {
-            TerminalPasteAction action = _clipboardState.ResolvePaste(
-                hasSession: true,
-                clipboardContainsText: true,
-                text,
-                _terminalBuffer.BracketedPasteEnabled,
-                multilinePasteApproved: true);
-            if (action is { Kind: TerminalPasteActionKind.Send, Text: not null })
-            {
-                _ = SendUserInput(action.Text);
-            }
+            PasteText(text, confirmMultiline: false);
         }
     }
 }

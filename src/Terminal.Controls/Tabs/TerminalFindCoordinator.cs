@@ -74,24 +74,9 @@ internal sealed class TerminalFindCoordinator
         };
     }
 
-    public static TerminalFindKeyAction ResolveWindowKey(
-        Key key,
-        ModifierKeys modifiers,
-        bool isOpen)
-    {
-        if (!isOpen)
-        {
-            return default;
-        }
-
-        bool shift = (modifiers & ModifierKeys.Shift) != 0;
-        return key switch
-        {
-            Key.F3 => new(TerminalFindKeyActionKind.Move, Forward: !shift),
-            Key.Escape => new(TerminalFindKeyActionKind.Close),
-            _ => default
-        };
-    }
+    /// <summary>端末の側で受けたキー。検索の面に焦点があるときの F3 と Esc だけを取る。</summary>
+    public static TerminalFindKeyAction ResolveWindowKey(Key key, ModifierKeys modifiers, bool isOpen) =>
+        isOpen && key is (Key.F3 or Key.Escape) ? ResolveKey(key, modifiers) : default;
 
     public void Open()
     {
@@ -164,13 +149,5 @@ internal sealed class TerminalFindCoordinator
 
         AnchorLine = match.LineIndex;
         AnchorColumn = match.Column;
-    }
-
-    public void RefreshAfterOutputChange(IReadOnlyList<TerminalMatch> matches)
-    {
-        Matches = matches ?? [];
-        CurrentIndex = Matches.Count == 0
-            ? -1
-            : CurrentIndex < 0 ? 0 : Math.Clamp(CurrentIndex, 0, Matches.Count - 1);
     }
 }

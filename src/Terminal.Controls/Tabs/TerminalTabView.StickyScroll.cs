@@ -14,14 +14,12 @@ public partial class TerminalTabView
 
     private void UpdateStickyCommand()
     {
-        int? line = ResolveStickyCommandLine();
-        if (line is not { } absoluteLine)
+        if (ResolveStickyCommandLine() is not { } absoluteLine)
         {
             HideStickyCommand();
             return;
         }
 
-        var (_, charHeight) = MeasureCharacterCell();
         if (_stickyCommandLine != absoluteLine)
         {
             _stickyCommandLine = absoluteLine;
@@ -36,7 +34,7 @@ public partial class TerminalTabView
         // Match the surface's font so the pinned line reads as the line it stands in for.
         StickyCommandText.FontFamily = TerminalOutput.FontFamily;
         StickyCommandText.FontSize = TerminalOutput.FontSize;
-        StickyCommandText.Height = Math.Max(charHeight, 1.0);
+        StickyCommandText.Height = MeasureCharacterCell().Height;
         StickyCommandMetaText.FontFamily = TerminalOutput.FontFamily;
         StickyCommandMetaText.FontSize = TerminalOutput.FontSize;
         StickyCommandOverlay.Margin = new Thickness(
@@ -80,9 +78,7 @@ public partial class TerminalTabView
             return null;
         }
 
-        var (_, charHeight) = MeasureCharacterCell();
-        int topLine = DisplayToBufferLine((int)(TerminalScrollHost.VerticalOffset / Math.Max(charHeight, 1.0)));
-        return _commandNavigation.FindStickyCommandLine(topLine);
+        return _commandNavigation.FindStickyCommandLine(TopBufferLine);
     }
 
     private void HideStickyCommand()

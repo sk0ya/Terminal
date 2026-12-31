@@ -4,137 +4,42 @@ namespace Terminal.Buffer;
 
 internal static class TerminalViewportSizing
 {
-    public static Size ResolveViewportSize(
-        Size actualSize,
-        Thickness borderThickness,
-        Thickness padding,
-        Size? scrollViewerViewportSize = null)
-    {
-        double width = ResolveViewportExtent(
-            actualSize.Width,
-            borderThickness.Left,
-            borderThickness.Right,
-            padding.Left,
-            padding.Right,
-            scrollViewerViewportSize?.Width);
-        double height = ResolveViewportExtent(
-            actualSize.Height,
-            borderThickness.Top,
-            borderThickness.Bottom,
-            padding.Top,
-            padding.Bottom,
-            scrollViewerViewportSize?.Height);
-
-        return new Size(width, height);
-    }
-
-    public static Size ResolveScrollViewerViewportSize(
-        Size viewportSize,
-        Size actualSize,
-        Thickness contentPadding)
+    /// <summary>The size of the text area: what the scroll viewer measured, or the control less its border and padding.</summary>
+    public static Size ResolveViewportSize(Size actualSize, Thickness border, Thickness padding, Size scrollViewerViewportSize = default)
     {
         return new Size(
-            ResolveScrollViewerViewportExtent(
-                viewportSize.Width,
-                actualSize.Width,
-                contentPadding.Left,
-                contentPadding.Right),
-            ResolveScrollViewerViewportExtent(
-                viewportSize.Height,
-                actualSize.Height,
-                contentPadding.Top,
-                contentPadding.Bottom));
+            Extent(scrollViewerViewportSize.Width, actualSize.Width - border.Left - border.Right - padding.Left - padding.Right),
+            Extent(scrollViewerViewportSize.Height, actualSize.Height - border.Top - border.Bottom - padding.Top - padding.Bottom));
+
+        static double Extent(double measured, double fallback) => IsFinitePositive(measured) ? measured : Math.Max(0, fallback);
     }
 
-    public static Size ResolveScrollViewerViewportSize(
-        Size viewportSize,
-        Size actualSize,
-        Size hostSize,
-        Thickness contentPadding)
+    /// <summary>The scroll viewer's viewport less the padding. A stale one is cut to the host; before layout the actual size stands in.</summary>
+    public static Size ResolveScrollViewerViewportSize(Size viewportSize, Size actualSize, Size hostSize, Thickness contentPadding)
     {
+        double horizontal = contentPadding.Left + contentPadding.Right;
+        double vertical = contentPadding.Top + contentPadding.Bottom;
         return new Size(
-            ResolveScrollViewerViewportExtent(
-                viewportSize.Width,
-                actualSize.Width,
-                hostSize.Width,
-                contentPadding.Left,
-                contentPadding.Right),
-            ResolveScrollViewerViewportExtent(
-                viewportSize.Height,
-                actualSize.Height,
-                hostSize.Height,
-                contentPadding.Top,
-                contentPadding.Bottom));
-    }
+            Extent(viewportSize.Width, actualSize.Width, hostSize.Width, horizontal),
+            Extent(viewportSize.Height, actualSize.Height, hostSize.Height, vertical));
 
-    public static short CalculateCellCount(double viewportExtent, double cellExtent, short fallback, short min, short max)
-    {
-        if (!IsFinitePositive(viewportExtent) || !IsFinitePositive(cellExtent))
+        static double Extent(double viewport, double actual, double host, double padding)
         {
-            return fallback;
-        }
+            double hostContent = Math.Max(0, host - padding);
+            if (IsFinitePositive(viewport))
+            {
+                double content = Math.Max(0, viewport - padding);
+                return IsFinitePositive(hostContent) ? Math.Min(content, hostContent) : content;
+            }
 
-        return (short)Math.Clamp((int)(viewportExtent / cellExtent), min, max);
+            return IsFinitePositive(actual - padding) ? actual - padding : hostContent;
+        }
     }
 
-    private static double ResolveViewportExtent(
-        double actualExtent,
-        double borderStart,
-        double borderEnd,
-        double paddingStart,
-        double paddingEnd,
-        double? scrollViewerViewportExtent)
-    {
-        if (IsFinitePositive(scrollViewerViewportExtent))
-        {
-            return scrollViewerViewportExtent!.Value;
-        }
+    public static short CalculateCellCount(double viewportExtent, double cellExtent, short fallback, short min, short max) =>
+        IsFinitePositive(viewportExtent) && IsFinitePositive(cellExtent)
+            ? (short)Math.Clamp((int)(viewportExtent / cellExtent), min, max)
+            : fallback;
 
-        return Math.Max(0, actualExtent - borderStart - borderEnd - paddingStart - paddingEnd);
-    }
-
-    private static double ResolveScrollViewerViewportExtent(
-        double viewportExtent,
-        double actualExtent,
-        double paddingStart,
-        double paddingEnd)
-    {
-        if (IsFinitePositive(viewportExtent))
-        {
-            return Math.Max(0, viewportExtent - paddingStart - paddingEnd);
-        }
-
-        return Math.Max(0, actualExtent - paddingStart - paddingEnd);
-    }
-
-    private static double ResolveScrollViewerViewportExtent(
-        double viewportExtent,
-        double actualExtent,
-        double hostExtent,
-        double paddingStart,
-        double paddingEnd)
-    {
-        double actualContentExtent = Math.Max(0, actualExtent - paddingStart - paddingEnd);
-        double hostContentExtent = Math.Max(0, hostExtent - paddingStart - paddingEnd);
-        if (!IsFinitePositive(viewportExtent))
-        {
-            return IsFinitePositive(actualContentExtent) ? actualContentExtent : hostContentExtent;
-        }
-
-        double viewportContentExtent = Math.Max(0, viewportExtent - paddingStart - paddingEnd);
-        if (IsFinitePositive(hostContentExtent) && viewportContentExtent > hostContentExtent)
-        {
-            return hostContentExtent;
-        }
-
-        return viewportContentExtent;
-    }
-
-    private static bool IsFinitePositive(double? value)
-    {
-        return value is double scalar &&
-            scalar > 0 &&
-            !double.IsNaN(scalar) &&
-            !double.IsInfinity(scalar);
-    }
+    private static bool IsFinitePositive(double value) => value > 0 && double.IsFinite(value);
 }

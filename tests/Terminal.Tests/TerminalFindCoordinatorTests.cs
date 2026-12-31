@@ -71,7 +71,7 @@ public sealed class TerminalFindCoordinatorTests
         var coordinator = new TerminalFindCoordinator();
         coordinator.Open();
         coordinator.UpdateCriteria("term", caseSensitive: false);
-        coordinator.RefreshAfterOutputChange(Matches((4, 2), (8, 1)));
+        coordinator.Refresh(Matches((4, 2), (8, 1)), reseek: false);
 
         Assert.Equal(0, coordinator.CurrentIndex);
         Assert.Equal(0, coordinator.AnchorLine);
@@ -79,7 +79,7 @@ public sealed class TerminalFindCoordinatorTests
 
         coordinator.Move(coordinator.Matches, forward: false);
         coordinator.MarkCurrentMatchApplied();
-        coordinator.RefreshAfterOutputChange(Matches((4, 2)));
+        coordinator.Refresh(Matches((4, 2)), reseek: false);
 
         Assert.Equal(0, coordinator.CurrentIndex);
         Assert.Equal(8, coordinator.AnchorLine);

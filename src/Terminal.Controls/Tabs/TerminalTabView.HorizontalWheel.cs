@@ -57,12 +57,7 @@ public partial class TerminalTabView
         }
 
         int delta = unchecked((short)((long)wParam >> 16));
-        var (x, y) = GetReportedMousePosition(position);
-        if (ExecuteMouseAction(_mouseState.ResolveHorizontalWheel(BuildMouseState(), delta, x, y)))
-        {
-            handled = true;
-        }
-
+        handled = ReportMouse(position, (state, x, y) => _mouseState.ResolveHorizontalWheel(state, delta, x, y));
         return IntPtr.Zero;
     }
 }
