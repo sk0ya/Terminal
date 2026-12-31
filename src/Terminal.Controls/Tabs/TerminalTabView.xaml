@@ -277,6 +277,8 @@
             </Grid>
         </Border>
 
+        <!-- 切り抜きはこの枠の中で1段だけ（スクロールの中は ScrollContentPresenter が元から切り抜く）。WPF は ClipToBounds 1段ごとに
+             同じ大きさの中間の描画先を作るので、同じ範囲に重ねると、そのぶん GPU 描画用のメモリが増える。 -->
         <Border x:Name="TerminalHostBorder"
                 Grid.Row="2"
                 Style="{StaticResource PanelBorderStyle}"
@@ -293,7 +295,6 @@
                               Margin="0"
                               Padding="0"
                               Background="#0E0C0A"
-                              ClipToBounds="True"
                               Focusable="False"
                               CanContentScroll="True"
                               VerticalScrollBarVisibility="Auto"
@@ -307,7 +308,6 @@
                                                   IsTabStop="True"
                                                   FontFamily="{x:Static settings:TerminalFontCatalog.DefaultFontFamily}"
                                                   FontSize="14"
-                                                  ClipToBounds="True"
                                                   Background="#0E0C0A"
                                                   Foreground="#E8E0D2"
                                                   PreviewKeyDown="TerminalOutput_PreviewKeyDown"
