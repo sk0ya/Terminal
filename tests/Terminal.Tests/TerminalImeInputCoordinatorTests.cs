@@ -31,6 +31,36 @@ public sealed class TerminalImeInputCoordinatorTests
         Assert.False(coordinator.ShouldUseProxyCaret);
     }
 
+    /// <summary>確定の送り出しを待つ間に次の仮入力が始まっても、送るのは確定した分だけ。</summary>
+    [Fact]
+    public void CommittedTextIsKeptApartFromTheCompositionStartedBeforeTheFlush()
+    {
+        var coordinator = new TerminalImeInputCoordinator();
+        coordinator.BeginOrUpdateComposition();
+
+        coordinator.Commit(hasPendingText: true, "入力");
+        coordinator.BeginOrUpdateComposition();
+        coordinator.OnProxyTextChanged(hasPendingText: true);
+
+        Assert.True(coordinator.ImeCompositionActive);
+        Assert.Equal("入力", coordinator.TakeCommittedText());
+        Assert.Equal(string.Empty, coordinator.TakeCommittedText());
+    }
+
+    [Fact]
+    public void RemovingTheCommittedTextLeavesTheCompositionInTheProxy()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var proxy = new TerminalInputTextBox();
+            proxy.AppendText("入力g");
+
+            proxy.RemoveLeadingText(2);
+
+            Assert.Equal("g", proxy.Text);
+        });
+    }
+
     [Fact]
     public void CommitWithoutTextRequestsOverlayOnly()
     {

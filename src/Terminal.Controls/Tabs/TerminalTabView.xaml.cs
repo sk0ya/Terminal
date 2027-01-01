@@ -577,7 +577,7 @@ public partial class TerminalTabView : UserControl
 
     private void TerminalInputProxy_TextInput(object sender, TextCompositionEventArgs e)
     {
-        switch (_imeInput.Commit(HasPendingProxyText()))
+        switch (_imeInput.Commit(HasPendingProxyText(), e.Text))
         {
             case ImeCommitAction.UpdateOverlay:
                 QueueOverlayStateUpdate();
@@ -590,6 +590,22 @@ public partial class TerminalTabView : UserControl
 
     private void FlushCommittedProxyText()
     {
+        string committed = _imeInput.TakeCommittedText();
+        if (_imeInput.ImeCompositionActive)
+        {
+            // 変換を続けて打って確定すると、送り出す前に次の仮入力が始まっている（「入力」+「g」）。欄を丸ごと
+            // 送ると打ちかけの g まで確定してしまうので、確定した分だけを送って欄から除き、仮入力は続ける。
+            if (committed.Length > 0
+                && TerminalInputProxy.Text.StartsWith(committed, StringComparison.Ordinal)
+                && SendTerminalText(committed))
+            {
+                TerminalInputProxy.RemoveLeadingText(committed.Length);
+            }
+
+            QueueOverlayStateUpdate();
+            return;
+        }
+
         if (!FlushInputProxyText())
         {
             QueueOverlayStateUpdate();

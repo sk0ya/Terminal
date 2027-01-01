@@ -68,6 +68,28 @@ internal sealed class TerminalInputTextBox : RichTextBox
         CaretPosition = Document.ContentEnd;
     }
 
+    /// <summary>先頭の <paramref name="length"/> 文字だけを除く。続きの仮入力は生かしたままにする。</summary>
+    public void RemoveLeadingText(int length)
+    {
+        TextPointer? position = Document.ContentStart;
+        while (position is not null)
+        {
+            if (position.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.Text)
+            {
+                int run = position.GetTextRunLength(LogicalDirection.Forward);
+                if (length <= run)
+                {
+                    new TextRange(Document.ContentStart, position.GetPositionAtOffset(length)).Text = string.Empty;
+                    return;
+                }
+
+                length -= run;
+            }
+
+            position = position.GetNextContextPosition(LogicalDirection.Forward);
+        }
+    }
+
     /// <summary>
     /// Lays the text out on the terminal's grid: rows <paramref name="lineHeight"/> high and
     /// <paramref name="rowWidth"/> wide, the first starting <paramref name="firstLineIndent"/> in.
