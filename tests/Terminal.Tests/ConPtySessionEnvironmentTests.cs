@@ -4,6 +4,45 @@ namespace Terminal.Tests;
 
 public sealed class ConPtySessionEnvironmentTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildAdvertisesTrueColorWithoutOverrides(bool emptyOverrides)
+    {
+        string[] variables = ConPtyProcessEnvironment.Build(
+            emptyOverrides ? new Dictionary<string, string?>() : null);
+
+        Assert.Contains("COLORTERM=truecolor", variables);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("24bit")]
+    [InlineData("ansi")]
+    public void BuildReplacesInheritedColorCapability(string inheritedColor)
+    {
+        string[] variables = ConPtyProcessEnvironment.Build(
+            new Dictionary<string, string> { ["colorterm"] = inheritedColor }, null);
+
+        Assert.Equal("colorterm=truecolor", Assert.Single(variables));
+    }
+
+    [Theory]
+    [InlineData("24bit")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void BuildRespectsExplicitColorCapabilityOverride(string? color)
+    {
+        string[] variables = ConPtyProcessEnvironment.Build(
+            new Dictionary<string, string> { ["COLORTERM"] = "inherited" },
+            new Dictionary<string, string?> { ["colorterm"] = color });
+
+        if (color is null)
+            Assert.Empty(variables);
+        else
+            Assert.Equal("COLORTERM=" + color, Assert.Single(variables));
+    }
+
     [Fact]
     public void BuildEnvironmentVariablesAddsOverrides()
     {
@@ -57,7 +96,7 @@ public sealed class ConPtySessionEnvironmentTests
 
         string[] variables = ConPtyProcessEnvironment.Build(inherited, overrides);
 
-        Assert.Equal(["ALPHA=first", "Path=overridden", "ZULU=last"], variables);
+        Assert.Equal(["ALPHA=first", "COLORTERM=truecolor", "Path=overridden", "ZULU=last"], variables);
     }
 
     [Fact]
@@ -73,6 +112,6 @@ public sealed class ConPtySessionEnvironmentTests
 
         string[] variables = ConPtyProcessEnvironment.Build(inherited, overrides);
 
-        Assert.Equal(["VALID=overridden"], variables);
+        Assert.Equal(["COLORTERM=truecolor", "VALID=overridden"], variables);
     }
 }

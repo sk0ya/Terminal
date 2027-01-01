@@ -6,11 +6,6 @@ internal static class ConPtyProcessEnvironment
 {
     public static string[] Build(IReadOnlyDictionary<string, string?>? overrides)
     {
-        if (overrides is null || overrides.Count == 0)
-        {
-            return [];
-        }
-
         var inheritedVariables = new Dictionary<string, string>();
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
         {
@@ -25,7 +20,7 @@ internal static class ConPtyProcessEnvironment
 
     internal static string[] Build(
         IEnumerable<KeyValuePair<string, string>> inheritedVariables,
-        IReadOnlyDictionary<string, string?> overrides)
+        IReadOnlyDictionary<string, string?>? overrides)
     {
         var variables = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (KeyValuePair<string, string> pair in inheritedVariables)
@@ -36,7 +31,11 @@ internal static class ConPtyProcessEnvironment
             }
         }
 
-        foreach (KeyValuePair<string, string?> pair in overrides)
+        // 子シェルが使うのはこの端末なので、親端末の色数ではなく自身の対応を伝える。
+        // ホストが明示した値（null による削除も含む）は、この後で優先する。
+        variables["COLORTERM"] = "truecolor";
+
+        foreach (KeyValuePair<string, string?> pair in overrides ?? new Dictionary<string, string?>())
         {
             if (string.IsNullOrEmpty(pair.Key) || pair.Key.Contains('='))
             {
