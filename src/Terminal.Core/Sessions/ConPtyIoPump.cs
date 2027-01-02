@@ -26,7 +26,11 @@ internal sealed class ConPtyIoPump : IAsyncDisposable
     internal Task Start(Action<string> outputReceived)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        return _readTask ??= Task.Run(() => ReadLoop(outputReceived));
+        // 同期読み取りは端末が静かな間ずっと止まる。パイプの完了通知に使う
+        // スレッドプールを、開いた端末の数だけ占有しないようにする。
+        return _readTask ??= Task.Factory.StartNew(
+            () => ReadLoop(outputReceived), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     internal void Write(string input) { lock (_writeLock) { _writer.Write(input); _writer.Flush(); } }

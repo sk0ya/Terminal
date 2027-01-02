@@ -22,20 +22,25 @@ internal sealed class ConPtyProcessLifetime
     internal bool IsRunning => _process != IntPtr.Zero && _api.Wait(_process, 0) == WaitTimeout;
 
     internal void StartMonitoring(Action<int> exited) =>
-        _monitorTask ??= Task.Run(async () =>
-                                                              {
-                                                                  while (!_monitorCancellation.IsCancellationRequested)
-                                                                  {
-                                                                      uint wait = _api.Wait(_process, 100);
-                                                                      if (wait == WaitTimeout) { await Task.Yield(); continue; }
-                                                                      if (wait == 0 && _api.TryGetExitCode(_process, out uint code)
-                                                                          && Interlocked.Exchange(ref _exitReported, 1) == 0)
-                                                                      {
-                                                                          exited(unchecked((int)code));
-                                                                      }
-                                                                      return;
-                                                                  }
-                                                              });
+        // 100ms ごとの同期的な終了待ちを、入出力の完了処理と同じプールに戻さない。
+        _monitorTask ??= Task.Factory.StartNew(
+            () => MonitorExit(exited), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    private void MonitorExit(Action<int> exited)
+    {
+        while (!_monitorCancellation.IsCancellationRequested)
+        {
+            uint wait = _api.Wait(_process, 100);
+            if (wait == WaitTimeout) continue;
+            if (wait == 0 && _api.TryGetExitCode(_process, out uint code)
+                && Interlocked.Exchange(ref _exitReported, 1) == 0)
+            {
+                exited(unchecked((int)code));
+            }
+            return;
+        }
+    }
 
     internal bool TryTerminate(uint exitCode)
         => IsRunning && (_job != IntPtr.Zero ? _api.TerminateJob(_job, exitCode) : _api.TerminateProcess(_process, exitCode));

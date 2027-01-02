@@ -583,7 +583,9 @@ public partial class TerminalTabView : UserControl
                 QueueOverlayStateUpdate();
                 break;
             case ImeCommitAction.ScheduleCommittedFlush:
-                _ = Dispatcher.BeginInvoke(FlushCommittedProxyText, DispatcherPriority.Input);
+                // RichTextBox のイベントを抜けた直後、仮入力の再描画より先に確定分を送る。
+                // Enter だけで確定通知がまだない場合の予備処理は Input のまま待たせる。
+                _ = Dispatcher.BeginInvoke(FlushCommittedProxyText, DispatcherPriority.Normal);
                 break;
         }
     }
@@ -1487,12 +1489,12 @@ public partial class TerminalTabView : UserControl
         Canvas.SetLeft(TerminalInputProxy, rowLeft - insetLeft);
         // The history popup hangs off the proxy; keep it over the cursor, not the row's start.
         HistoryPopup.HorizontalOffset = insetLeft + (cursorColumn * charWidth);
-        TerminalInputProxy.UpdateLayout();
-
         TerminalCompositionFlow? flow = null;
         Rect? proxyCaretBounds = null;
         if (_imeInput.ShouldUseProxyCaret && charWidth > 0 && charHeight > 0)
         {
+            // 仮入力の座標が必要なときだけ同期レイアウトする。確定後は通常の描画に任せる。
+            TerminalInputProxy.UpdateLayout();
             if (!IsRowVisible(rowTop, charHeight, viewportBounds))
             {
                 // Scrolled away from the input: keep the composition on screen at the nearest edge
@@ -1578,12 +1580,12 @@ public partial class TerminalTabView : UserControl
         TerminalInputProxy.Document.FontSize = TerminalInputProxy.FontSize;
     }
 
-    private void ResetInputProxyText()
+    private void ResetInputProxyText(bool hasText = false)
     {
         _imeInput.BeginReset();
         try
         {
-            if (!string.IsNullOrEmpty(TerminalInputProxy.Text))
+            if (hasText || HasPendingProxyText())
             {
                 TerminalInputProxy.Clear();
             }
@@ -1764,13 +1766,14 @@ public partial class TerminalTabView : UserControl
 
     private bool FlushInputProxyText()
     {
-        _imeInput.OnProxyTextChanged(HasPendingProxyText());
-        if (!_imeInput.CanFlushProxyText() || !SendTerminalText(TerminalInputProxy.Text))
+        string text = TerminalInputProxy.Text;
+        _imeInput.OnProxyTextChanged(text.Length > 0);
+        if (!_imeInput.CanFlushProxyText() || !SendTerminalText(text))
         {
             return false;
         }
 
-        ResetInputProxyText();
+        ResetInputProxyText(hasText: true);
         return true;
     }
 

@@ -10,9 +10,14 @@ public sealed class ConPtyProcessLifetimeTests
         var api = new FakeApi { WaitResult = 0, ExitCode = 23 };
         var lifetime = new ConPtyProcessLifetime(api, (IntPtr)1, IntPtr.Zero);
         var exits = new List<int>();
+        var monitor = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lifetime.StartMonitoring(code =>
+        {
+            exits.Add(code);
+            monitor.SetResult(Thread.CurrentThread.IsThreadPoolThread);
+        });
         lifetime.StartMonitoring(exits.Add);
-        lifetime.StartMonitoring(exits.Add);
-        await Task.Delay(50);
+        Assert.False(await monitor.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         await lifetime.ShutdownAsync(null, _ => { });
         Assert.Equal([23], exits);
     }

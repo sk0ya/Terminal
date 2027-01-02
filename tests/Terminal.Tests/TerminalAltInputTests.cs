@@ -105,6 +105,43 @@ public sealed class TerminalAltInputTests
         Assert.NotNull(TerminalKeyChordTranslator.TranslateSpecialKey(Key.F4, ModifierKeys.None, applicationCursorKeys: false, 0));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImeCommitReachesSessionBeforeRenderAndPreservesNextComposition(bool continued)
+    {
+        StaTestRunner.Run(() =>
+        {
+            var (view, writes) = CreatePane();
+            var proxy = (TerminalInputTextBox)InputProxy(view);
+            void Raise(RoutedEvent kind, string text) =>
+                proxy.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice,
+                    new TextComposition(InputManager.Current, proxy, text))
+                {
+                    RoutedEvent = kind,
+                    Handled = true
+                });
+
+            proxy.AppendText("入力");
+            Raise(TextCompositionManager.TextInputEvent, "入力");
+            if (continued)
+            {
+                Raise(TextCompositionManager.PreviewTextInputStartEvent, "g");
+                proxy.AppendText("g");
+            }
+
+            // 次の描画時点で既に送信されていることを、実時間に依存せず調べる。
+            var dispatcher = proxy.Dispatcher;
+            int sentAtRender = -1;
+            dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render,
+                new Action(() => sentAtRender = writes.Count));
+            dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            Assert.Equal(1, sentAtRender);
+            Assert.Equal(["入力"], writes);
+            Assert.Equal(continued ? "g" : "", proxy.Text);
+        });
+    }
+
     private static UIElement InputProxy(TerminalTabView view) => (UIElement)view.FindName("TerminalInputProxy");
 
     /// <summary>Raises PreviewTextInput the way WM_SYSCHAR does: Text empty, the character in SystemText.</summary>
